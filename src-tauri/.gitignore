@@ -1,0 +1,8 @@
+# Rust
+/target
+/gen
+
+# Android / iOS (создаются командой `tauri android init`)
+/gen/android/.gradle
+/gen/android/build
+/gen/android/app/build
