@@ -1,0 +1,1404 @@
+import { useEffect, useRef, useState } from "react";
+import { CheckToggle, Counter } from "../components/controls";
+import { HighlightTextarea } from "../components/HighlightTextarea";
+import { BackIcon, CrossIcon, PlusIcon, RedoIcon, UndoIcon } from "../components/icons";
+import { createCrew, loadCrews, saveCrews, type Crew } from "../lib/crews";
+import {
+  EXTRA_LABELS,
+  createEmptyTrip,
+  dwellMinutes,
+  formatReportAt,
+  isTripEmpty,
+  loadTrips,
+  saveTrips,
+  meterFields,
+  type Check,
+  type CrewPerson,
+  type MeterValues,
+  type TaState,
+  type TripPassenger,
+  type Trip,
+  type TripAcceptance,
+  type TripDirection,
+  type TripStart,
+  type TripStop,
+  type TripSurrender,
+  type TripWork,
+} from "../lib/trips";
+import { HISTORY_LIMIT, loadTripHistory, removeTripHistory, saveTripHistory, type TripHistory } from "../lib/tripHistory";
+import { formatMoney, loadEarnings, tripEarnings } from "../lib/earnings";
+import { SandTab } from "./SandTab";
+
+type Commit = (updater: (trip: Trip) => Trip, key: string) => void;
+type TabProps = { trip: Trip; commit: Commit };
+
+const TABS = [
+  { id: "start", label: "Начало" },
+  { id: "acceptance", label: "Приёмка" },
+  { id: "gear", label: "Экипажная часть" },
+  { id: "sandAcceptance", label: "Пескоподача при приёмке" },
+  { id: "work", label: "Поездная работа" },
+  { id: "sandSurrender", label: "Пескоподача при сдаче" },
+  { id: "surrender", label: "Сдача" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+const DIRECTIONS: { id: TripDirection; label: string }[] = [
+  { id: "outbound", label: "Поездка туда" },
+  { id: "return", label: "Поездка обратно" },
+];
+
+export default function TripEditor({
+  tripId,
+  onBack,
+  onSwitch,
+}: {
+  tripId: string;
+  onBack: () => void;
+  onSwitch: (tripId: string) => void;
+}) {
+  const [trip, setTrip] = useState<Trip>(() => loadTrips().find((t) => t.id === tripId) ?? createEmptyTrip(tripId));
+  const [history, setHistory] = useState<TripHistory>(() => loadTripHistory()[tripId] ?? { past: [], future: [] });
+  const [tab, setTab] = useState<TabId>("start");
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [arrows, setArrows] = useState({ left: false, right: false });
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const update = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setArrows((s) => (s.left === left && s.right === right ? s : { left, right }));
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      el.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+
+  const scrollTabs = (dir: -1 | 1) => {
+    const el = tabsRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * el.clientWidth * 0.7, behavior: "smooth" });
+  };
+
+  const tripRef = useRef(trip);
+  tripRef.current = trip;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const lastCommit = useRef<{ key: string; at: number } | null>(null);
+  /** Переключить «туда» / «обратно»: это отдельная поездка со своими данными. */
+  const switchDirection = (dir: TripDirection) => {
+    const cur = tripRef.current;
+    if (cur.direction === dir) return;
+    const pairId = cur.pairId || cur.id;
+    const all = loadTrips();
+    const storedCur = { ...cur, pairId, updatedAt: new Date().toISOString() };
+    const idx = all.findIndex((t) => t.id === cur.id);
+    if (idx >= 0) all[idx] = storedCur;
+    else all.unshift(storedCur);
+    const target = all.find((t) => t.pairId === pairId && t.direction === dir && t.id !== cur.id);
+    if (target) {
+      saveTrips(all);
+      onSwitch(target.id);
+      return;
+    }
+    const next = { ...createEmptyTrip(), direction: dir, pairId };
+    saveTrips([next, ...all]);
+    onSwitch(next.id);
+  };
+
+  const persistTrip = (next: Trip) => {
+    const all = loadTrips();
+    const stored = { ...next, updatedAt: new Date().toISOString() };
+    const idx = all.findIndex((t) => t.id === next.id);
+    if (idx >= 0) all[idx] = stored;
+    else all.unshift(stored);
+    saveTrips(all);
+  };
+
+  const persistHistory = (next: TripHistory) => {
+    const map = loadTripHistory();
+    if (next.past.length === 0 && next.future.length === 0) delete map[tripId];
+    else map[tripId] = next;
+    saveTripHistory(map);
+  };
+
+  const applyState = (nextTrip: Trip, nextHistory: TripHistory) => {
+    tripRef.current = nextTrip;
+    historyRef.current = nextHistory;
+    setTrip(nextTrip);
+    setHistory(nextHistory);
+    persistTrip(nextTrip);
+    persistHistory(nextHistory);
+  };
+
+  /** Автосохранение: каждое изменение сразу пишется на устройство и в историю. */
+  const commit: Commit = (updater, key) => {
+    const current = tripRef.current;
+    const next = updater(current);
+    if (next === current) return;
+    const now = Date.now();
+    const last = lastCommit.current;
+    const h = historyRef.current;
+    // Быстрый набор текста объединяем в один шаг отмены.
+    const past = last && last.key === key && now - last.at < 1500 ? h.past : [...h.past, current].slice(-HISTORY_LIMIT);
+    lastCommit.current = { key, at: now };
+    applyState(next, { past, future: [] });
+  };
+
+  const undo = () => {
+    const h = historyRef.current;
+    if (h.past.length === 0) return;
+    const prev = h.past[h.past.length - 1];
+    const nextHistory: TripHistory = {
+      past: h.past.slice(0, -1),
+      future: [tripRef.current, ...h.future].slice(0, HISTORY_LIMIT),
+    };
+    lastCommit.current = null;
+    applyState(prev, nextHistory);
+  };
+
+  const redo = () => {
+    const h = historyRef.current;
+    if (h.future.length === 0) return;
+    const next = h.future[0];
+    const nextHistory: TripHistory = {
+      past: [...h.past, tripRef.current].slice(-HISTORY_LIMIT),
+      future: h.future.slice(1),
+    };
+    lastCommit.current = null;
+    applyState(next, nextHistory);
+  };
+
+  const goBack = () => {
+    // Пустую поездку не держим в истории. Пустую пару к ней тоже убираем.
+    const cur = tripRef.current;
+    if (isTripEmpty(cur)) {
+      let all = loadTrips().filter((t) => t.id !== tripId);
+      removeTripHistory(tripId);
+      if (cur.pairId) {
+        const pair = all.find((t) => t.pairId === cur.pairId && t.direction !== cur.direction);
+        if (pair && isTripEmpty(pair)) {
+          all = all.filter((t) => t.id !== pair.id);
+          removeTripHistory(pair.id);
+        }
+      }
+      saveTrips(all);
+    }
+    onBack();
+  };
+
+  return (
+    <div className="trip-editor">
+      <div className="trip-toolbar">
+        <button type="button" className="btn icon" onClick={goBack} aria-label="Назад к поездкам">
+          <BackIcon />
+        </button>
+        <div className="trip-dir" role="group" aria-label="Поездка">
+          {DIRECTIONS.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              className={`trip-dir-btn ${trip.direction === d.id ? "active" : ""}`}
+              aria-pressed={trip.direction === d.id}
+              onClick={() => switchDirection(d.id)}
+            >
+              {d.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="btn icon"
+          onClick={undo}
+          disabled={history.past.length === 0}
+          aria-label="Отменить последнее изменение"
+        >
+          <UndoIcon />
+        </button>
+        <button
+          type="button"
+          className="btn icon"
+          onClick={redo}
+          disabled={history.future.length === 0}
+          aria-label="Повторить изменение"
+        >
+          <RedoIcon />
+        </button>
+      </div>
+
+      <div className="trip-body">
+        {tab === "start" && <StartTab trip={trip} commit={commit} />}
+        {tab === "acceptance" && <AcceptanceTab trip={trip} commit={commit} />}
+        {tab === "gear" && <GearTab trip={trip} commit={commit} />}
+        {tab === "sandAcceptance" && (
+          <SandTab
+            title="Пескоподача при приёмке"
+            sme={trip.start.sme}
+            sections={trip.start.sections}
+            smeSections={trip.start.smeSections}
+            sand={trip.sandAcceptance}
+            onChange={(sand, key) =>
+              commit((t) => ({ ...t, sandAcceptance: sand }), `sandAcceptance.${key}`)
+            }
+          />
+        )}
+        {tab === "work" && <WorkTab trip={trip} commit={commit} />}
+        {tab === "sandSurrender" && (
+          <SandTab
+            title="Пескоподача при сдаче"
+            sme={trip.start.sme}
+            sections={trip.start.sections}
+            smeSections={trip.start.smeSections}
+            sand={trip.sandSurrender}
+            onChange={(sand, key) =>
+              commit((t) => ({ ...t, sandSurrender: sand }), `sandSurrender.${key}`)
+            }
+          />
+        )}
+        {tab === "surrender" && <SurrenderTab trip={trip} commit={commit} />}
+      </div>
+
+      <div className="trip-tabs-wrap">
+        <button
+          type="button"
+          className="trip-tabs-arrow"
+          onClick={() => scrollTabs(-1)}
+          disabled={!arrows.left}
+          aria-label="Пролистать разделы влево"
+        >
+          <BackIcon size={18} />
+        </button>
+        <div className="trip-tabs" ref={tabsRef} role="tablist" aria-label="Разделы поездки">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              className={`trip-tab ${tab === t.id ? "active" : ""}`}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="trip-tabs-arrow flip-x"
+          onClick={() => scrollTabs(1)}
+          disabled={!arrows.right}
+          aria-label="Пролистать разделы вправо"
+        >
+          <BackIcon size={18} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ===== Начало ===== */
+
+function isPersonEmpty(p: CrewPerson): boolean {
+  return p.name.trim() === "" && p.tab.trim() === "";
+}
+
+function StartTab({ trip, commit }: TabProps) {
+  const start = trip.start;
+  const [crews, setCrews] = useState<Crew[]>(() => loadCrews());
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [crewName, setCrewName] = useState("");
+  const [savedNote, setSavedNote] = useState(false);
+
+  const setStart = (patch: Partial<TripStart>, key: string) =>
+    commit((t) => ({ ...t, start: { ...t.start, ...patch } }), `start.${key}`);
+
+  const setPerson = (role: "tchm" | "tchmp", patch: Partial<CrewPerson>) =>
+    commit(
+      (t) => ({
+        ...t,
+        start: {
+          ...t.start,
+          crew: { ...t.start.crew, [role]: { ...t.start.crew[role], ...patch } },
+        },
+      }),
+      `crew.${role}.${Object.keys(patch)[0]}`,
+    );
+
+  const setExtra = (index: number, patch: Partial<CrewPerson>) =>
+    commit(
+      (t) => ({
+        ...t,
+        start: {
+          ...t.start,
+          crew: {
+            ...t.start.crew,
+            extra: t.start.crew.extra.map((p, i) => (i === index ? { ...p, ...patch } : p)),
+          },
+        },
+      }),
+      `crew.extra.${index}.${Object.keys(patch)[0]}`,
+    );
+
+  const addExtra = () =>
+    commit(
+      (t) => ({
+        ...t,
+        start: {
+          ...t.start,
+          crew: { ...t.start.crew, extra: [...t.start.crew.extra, { name: "", tab: "" }].slice(0, EXTRA_LABELS.length) },
+        },
+      }),
+      `crew.extra.add.${start.crew.extra.length}`,
+    );
+
+  const removeExtra = (index: number) =>
+    commit(
+      (t) => ({
+        ...t,
+        start: {
+          ...t.start,
+          crew: { ...t.start.crew, extra: t.start.crew.extra.filter((_, i) => i !== index) },
+        },
+      }),
+      `crew.extra.remove.${start.crew.extra.length}`,
+    );
+
+  const applyCrew = (crew: Crew) =>
+    commit(
+      (t) => ({
+        ...t,
+        start: {
+          ...t.start,
+          crew: {
+            ...t.start.crew,
+            tchm: { name: crew.tchmName, tab: crew.tchmTab },
+            tchmp: { name: crew.tchmpName, tab: crew.tchmpTab },
+          },
+        },
+      }),
+      `crew.apply.${crew.id}`,
+    );
+
+  const saveCrew = () => {
+    const name = crewName.trim();
+    if (!name) return;
+    const crew = createCrew(
+      name,
+      start.crew.tchm.name,
+      start.crew.tchm.tab,
+      start.crew.tchmp.name,
+      start.crew.tchmp.tab,
+    );
+    const next = [crew, ...crews];
+    setCrews(next);
+    saveCrews(next);
+    setCrewName("");
+    setSaveOpen(false);
+    setSavedNote(true);
+  };
+
+  const crewEmpty = isPersonEmpty(start.crew.tchm) && isPersonEmpty(start.crew.tchmp);
+
+  return (
+    <div className="stack">
+      <div className="card form">
+        <h3>Поездка</h3>
+        <label className="field">
+          <span className="field-label">Дата и время явки</span>
+          <input
+            type="datetime-local"
+            value={start.reportAt}
+            onChange={(e) => setStart({ reportAt: e.target.value }, "reportAt")}
+            aria-label="Дата и время явки"
+          />
+        </label>
+      </div>
+
+      <div className="card form">
+        <h3>Локомотивная бригада</h3>
+
+        {crews.length > 0 && (
+          <div className="field">
+            <span className="field-label">Готовая бригада из настроек</span>
+            <div className="chips">
+              {crews.map((c) => (
+                <button key={c.id} type="button" className="chip" onClick={() => applyCrew(c)}>
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="crew-list">
+          <PersonFields role="ТЧМ" person={start.crew.tchm} onChange={(patch) => setPerson("tchm", patch)} />
+          <PersonFields role="ТЧМП" person={start.crew.tchmp} onChange={(patch) => setPerson("tchmp", patch)} />
+          {start.crew.extra.map((person, i) => (
+            <PersonFields
+              key={i}
+              role={EXTRA_LABELS[i]}
+              person={person}
+              onChange={(patch) => setExtra(i, patch)}
+              onRemove={() => removeExtra(i)}
+            />
+          ))}
+        </div>
+
+        {start.crew.extra.length < EXTRA_LABELS.length && (
+          <button type="button" className="btn secondary" onClick={addExtra}>
+            Добавить человека
+          </button>
+        )}
+
+        {!saveOpen ? (
+          <button type="button" className="btn secondary" onClick={() => setSaveOpen(true)} disabled={crewEmpty}>
+            Сохранить бригаду
+          </button>
+        ) : (
+          <div className="save-crew">
+            <input
+              value={crewName}
+              onChange={(e) => {
+                setCrewName(e.target.value);
+                if (savedNote) setSavedNote(false);
+              }}
+              placeholder="Название бригады"
+              aria-label="Название бригады"
+              maxLength={80}
+            />
+            <div className="row-actions">
+              <button type="button" className="btn primary" onClick={saveCrew} disabled={!crewName.trim()}>
+                Сохранить
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => {
+                  setSaveOpen(false);
+                  setCrewName("");
+                }}
+              >
+                Отмена
+              </button>
+            </div>
+          </div>
+        )}
+        {savedNote && (
+          <p className="hint">Бригада сохранена. Она появится здесь в списке готовых и в разделе «Настройки».</p>
+        )}
+      </div>
+
+      <div className="card form">
+        <h3>Локомотив</h3>
+        <div className="grid-2">
+          <label className="field">
+            <span className="field-label">Серия</span>
+            <input
+              value={start.locomotive}
+              onChange={(e) => setStart({ locomotive: e.target.value }, "locomotive")}
+              placeholder="Например, ВЛ80"
+              maxLength={60}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Номер</span>
+            <input
+              value={start.locomotiveNumber}
+              onChange={(e) => setStart({ locomotiveNumber: e.target.value }, "locomotiveNumber")}
+              placeholder="Например, 1234"
+              maxLength={30}
+            />
+          </label>
+        </div>
+        <div className="field">
+          <span className="field-label">Количество секций</span>
+          <Counter
+            value={start.sections}
+            onChange={(v) => setStart({ sections: v }, "sections")}
+            label="Количество секций"
+            min={1}
+            max={4}
+          />
+        </div>
+        <label className="check-line">
+          <input type="checkbox" checked={start.sme} onChange={(e) => setStart({ sme: e.target.checked }, "sme")} />
+          <span>СМЕ — система многих единиц</span>
+        </label>
+        {start.sme && (
+          <div className="field">
+            <span className="field-label">Количество секций в СМЕ</span>
+            <Counter
+              value={start.smeSections}
+              onChange={(v) => setStart({ smeSections: v }, "smeSections")}
+              label="Количество секций СМЕ"
+              min={1}
+              max={4}
+            />
+          </div>
+        )}
+        <label className="field">
+          <span className="field-label">Путь</span>
+          <input
+            value={start.track}
+            onChange={(e) => setStart({ track: e.target.value }, "track")}
+            placeholder="На каком пути стоит"
+            maxLength={30}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function PersonFields({
+  role,
+  person,
+  onChange,
+  onRemove,
+}: {
+  role: string;
+  person: CrewPerson;
+  onChange: (patch: Partial<CrewPerson>) => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <div className="crew-person">
+      <div className="crew-person-head">
+        <span className="crew-row-label">{role}</span>
+        {onRemove && (
+          <button type="button" className="btn icon" onClick={onRemove} aria-label={`Убрать: ${role}`}>
+            <CrossIcon size={16} />
+          </button>
+        )}
+      </div>
+      <div className="person-grid">
+        <label className="field">
+          <span className="field-label">Фамилия</span>
+          <input
+            value={person.name}
+            onChange={(e) => onChange({ name: e.target.value })}
+            placeholder="Фамилия"
+            maxLength={60}
+            aria-label={`${role}: фамилия`}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Табельный №</span>
+          <input
+            value={person.tab}
+            onChange={(e) => onChange({ tab: e.target.value })}
+            inputMode="numeric"
+            placeholder="№"
+            maxLength={20}
+            aria-label={`${role}: табельный номер`}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/* ===== Приёмка ===== */
+
+/** Проследование КП: кнопка «На путях» и время. На путях время не нужно. */
+function KpField({
+  label,
+  time,
+  onTracks,
+  onTime,
+  onTracksChange,
+}: {
+  label: string;
+  time: string;
+  onTracks: boolean;
+  onTime: (value: string) => void;
+  onTracksChange: (value: boolean) => void;
+}) {
+  return (
+    <div className={`field kp-field ${onTracks ? "on-tracks" : ""}`}>
+      <span className="field-label">{label}</span>
+      <div className="kp-row">
+        <button
+          type="button"
+          className={`kp-track-btn ${onTracks ? "active" : ""}`}
+          aria-pressed={onTracks}
+          aria-label={`${label}: на путях`}
+          onClick={() => {
+            const next = !onTracks;
+            if (next) onTime("");
+            onTracksChange(next);
+          }}
+        >
+          На путях
+        </button>
+        <input
+          type="time"
+          value={onTracks ? "" : time}
+          onChange={(e) => onTime(e.target.value)}
+          disabled={onTracks}
+          aria-label={`${label}: время`}
+        />
+      </div>
+    </div>
+  );
+}
+
+function MeterBlock({
+  title,
+  checked,
+  values,
+  showSecond,
+  onCheck,
+  onValue,
+  previous,
+}: {
+  title: string;
+  checked: Check;
+  values: MeterValues;
+  showSecond: boolean;
+  onCheck: (v: Check) => void;
+  onValue: (field: keyof MeterValues, value: string) => void;
+  previous?: MeterValues;
+}) {
+  const off = checked === "bad";
+  const fields = meterFields(showSecond);
+  const prevParts = previous
+    ? fields.filter((f) => previous[f.id].trim() !== "").map((f) => `${f.label} — ${previous[f.id]}`)
+    : [];
+  return (
+    <div className={`meter ${off ? "off" : ""}`}>
+      <div className="check-row">
+        <span className="check-label">{title}</span>
+        <CheckToggle value={checked} onChange={onCheck} label={title} />
+      </div>
+      <div className="meter-grid">
+        {fields.map((f) => (
+          <label className="field" key={f.id}>
+            <span className="field-label">{f.label}</span>
+            <input
+              value={values[f.id]}
+              onChange={(e) => onValue(f.id, e.target.value)}
+              disabled={off}
+              inputMode="decimal"
+              placeholder={off ? "—" : ""}
+              aria-label={`${title}: ${f.label}`}
+            />
+          </label>
+        ))}
+      </div>
+      {previous && (
+        <p className="hint meter-prev">
+          Прошлые значения из приёмки: {prevParts.length > 0 ? prevParts.join(" · ") : "не заполнены"}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function AcceptanceTab({ trip, commit }: TabProps) {
+  const a = trip.acceptance;
+  const sme = trip.start.sme;
+  const setA = (patch: Partial<TripAcceptance>, key: string) =>
+    commit((t) => ({ ...t, acceptance: { ...t.acceptance, ...patch } }), `acc.${key}`);
+  const setMeter = (which: "meter" | "recuperation", field: keyof MeterValues, value: string) =>
+    commit(
+      (t) => ({
+        ...t,
+        acceptance: { ...t.acceptance, [which]: { ...t.acceptance[which], [field]: value } },
+      }),
+      `acc.${which}.${field}`,
+    );
+
+  return (
+    <div className="stack">
+      <div className="card form">
+        <h3>Время приёмки</h3>
+        <div className="grid-2">
+          <label className="field">
+            <span className="field-label">Начало приёмки</span>
+            <input
+              type="time"
+              value={a.startTime}
+              onChange={(e) => setA({ startTime: e.target.value }, "startTime")}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Конец приёмки</span>
+            <input type="time" value={a.endTime} onChange={(e) => setA({ endTime: e.target.value }, "endTime")} />
+          </label>
+        </div>
+        <KpField
+          label="Проследование КП при выходе"
+          time={a.kpOutTime}
+          onTracks={a.kpOutOnTracks}
+          onTime={(v) => setA({ kpOutTime: v }, "kpOutTime")}
+          onTracksChange={(v) => setA({ kpOutOnTracks: v }, "kpOutTracks")}
+        />
+        <p className="hint">Нажмите «На путях», если КП на путях. Тогда время не нужно.</p>
+      </div>
+
+      <div className="card form">
+        <h3>Журнал</h3>
+        <div className="check-row">
+          <span className="check-label">Прошлые записи в журнале проверены</span>
+          <CheckToggle
+            value={a.journalChecked}
+            onChange={(v) => setA({ journalChecked: v }, "journal")}
+            label="Прошлые записи в журнале проверены"
+          />
+        </div>
+        <label className="field">
+          <span className="field-label">Заметка к разделу</span>
+          <textarea
+            value={a.journalNote}
+            onChange={(e) => setA({ journalNote: e.target.value }, "journalNote")}
+            rows={3}
+            placeholder="Что было записано в журнале"
+          />
+        </label>
+      </div>
+
+      <div className="card form">
+        <h3>Приборы и снаряжение</h3>
+        <div className="list-rows">
+          <div className="check-row">
+            <span className="check-label">Приборы безопасности исправны и в наличии</span>
+            <CheckToggle
+              value={a.safetyDevices}
+              onChange={(v) => setA({ safetyDevices: v }, "safety")}
+              label="Приборы безопасности исправны и в наличии"
+            />
+          </div>
+          <div className="check-row">
+            <span className="check-label">Тифон исправен и в наличии</span>
+            <CheckToggle value={a.horn} onChange={(v) => setA({ horn: v }, "horn")} label="Тифон исправен и в наличии" />
+          </div>
+          <div className="check-row">
+            <span className="check-label">Свисток исправен и в наличии</span>
+            <CheckToggle
+              value={a.whistle}
+              onChange={(v) => setA({ whistle: v }, "whistle")}
+              label="Свисток исправен и в наличии"
+            />
+          </div>
+          <div className="check-row">
+            <span className="check-label">Песочные бункера более 50%</span>
+            <CheckToggle
+              value={a.sandBunkers}
+              onChange={(v) => setA({ sandBunkers: v }, "sand")}
+              label="Песочные бункера более 50%"
+            />
+          </div>
+          <div className="counter-row">
+            <span className="check-label">Тормозные башмаки, шт.</span>
+            <Counter
+              value={a.brakeShoes}
+              onChange={(v) => setA({ brakeShoes: v }, "brakeShoes")}
+              label="Тормозные башмаки"
+            />
+          </div>
+          <div className="counter-row">
+            <span className="check-label">Огнетушители, шт.</span>
+            <Counter
+              value={a.extinguishers}
+              onChange={(v) => setA({ extinguishers: v }, "extinguishers")}
+              label="Огнетушители"
+            />
+          </div>
+          <div className="check-row">
+            <span className="check-label">Количество огнетушителей соответствует журналу</span>
+            <CheckToggle
+              value={a.extinguishersMatchJournal}
+              onChange={(v) => setA({ extinguishersMatchJournal: v }, "extMatch")}
+              label="Количество огнетушителей соответствует журналу"
+            />
+          </div>
+          <div className="check-row">
+            <span className="check-label">Печи и сиденья</span>
+            <CheckToggle
+              value={a.stovesSeats}
+              onChange={(v) => setA({ stovesSeats: v }, "stovesSeats")}
+              label="Печи и сиденья"
+            />
+          </div>
+          <div className="check-row">
+            <span className="check-label">Дублёрские кресла</span>
+            <CheckToggle
+              value={a.spareSeats}
+              onChange={(v) => setA({ spareSeats: v }, "spareSeats")}
+              label="Дублёрские кресла"
+            />
+          </div>
+          <label className="field">
+            <span className="field-label">ТА</span>
+            <select
+              value={a.ta}
+              onChange={(e) => setA({ ta: e.target.value as TaState }, "ta")}
+              aria-label="ТА"
+            >
+              <option value="">Не выбрано</option>
+              <option value="pod-plomboy">Под пломбой</option>
+              <option value="oplombirovana">Опломбирована</option>
+              <option value="v-nalichii">В наличии</option>
+              <option value="razoborudovana">Разоборудована</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div className="card form">
+        <h3>Счётчики электроэнергии</h3>
+        <div className="list-rows">
+          <MeterBlock
+            title="Основной счётчик"
+            checked={a.meterChecked}
+            values={a.meter}
+            showSecond={sme}
+            onCheck={(v) => setA({ meterChecked: v }, "meterChecked")}
+            onValue={(f, v) => setMeter("meter", f, v)}
+          />
+          <MeterBlock
+            title="Рекуперация"
+            checked={a.recuperationChecked}
+            values={a.recuperation}
+            showSecond={sme}
+            onCheck={(v) => setA({ recuperationChecked: v }, "recupChecked")}
+            onValue={(f, v) => setMeter("recuperation", f, v)}
+          />
+        </div>
+        {!sme && (
+          <p className="hint">Поля «СМЕ: Секция А(1)» и «СМЕ: Секция Б(2)» появятся, если в «Начале» отмечено «СМЕ».</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ===== Поездная работа ===== */
+
+type WorkSub = "train" | "stretch" | "stops" | "limits" | "remarks";
+
+const WORK_SUBS: { id: WorkSub; label: string }[] = [
+  { id: "train", label: "Поезд" },
+  { id: "stretch", label: "Перегон" },
+  { id: "stops", label: "Остановки" },
+  { id: "limits", label: "Ограничения и пробы" },
+  { id: "remarks", label: "Замечания" },
+];
+
+function WorkTab({ trip, commit }: TabProps) {
+  const w = trip.work;
+  const [sub, setSub] = useState<WorkSub>("train");
+  const earn = tripEarnings(trip, loadEarnings());
+  const setTrainNum = (field: "trainWeight" | "trainLength", value: string) => {
+    const clean = value.replace(/[^\d.,]/g, "").slice(0, 9);
+    setW({ [field]: clean }, field);
+  };
+  const setW = (patch: Partial<TripWork>, key: string) =>
+    commit((t) => ({ ...t, work: { ...t.work, ...patch } }), `work.${key}`);
+
+  const addStop = () => {
+    const id = crypto.randomUUID();
+    commit(
+      (t) => ({
+        ...t,
+        work: {
+          ...t.work,
+          stops: [...t.work.stops, { id, name: "", arrival: "", departure: "", dwell: 0 }],
+        },
+      }),
+      `work.stops.add.${w.stops.length}`,
+    );
+  };
+
+  const setStop = (id: string, patch: Partial<TripStop>, key: string) =>
+    commit(
+      (t) => ({
+        ...t,
+        work: { ...t.work, stops: t.work.stops.map((s) => (s.id === id ? { ...s, ...patch } : s)) },
+      }),
+      `work.stops.${id}.${key}`,
+    );
+
+  const setStopTime = (stop: TripStop, field: "arrival" | "departure", value: string) => {
+    const next = { ...stop, [field]: value };
+    const dwell = dwellMinutes(next.arrival, next.departure);
+    setStop(stop.id, dwell !== null ? { [field]: value, dwell } : { [field]: value }, field);
+  };
+
+  const removeStop = (id: string) =>
+    commit(
+      (t) => ({ ...t, work: { ...t.work, stops: t.work.stops.filter((s) => s.id !== id) } }),
+      `work.stops.remove.${id}`,
+    );
+
+  return (
+    <div className="stack">
+      <div className="subtabs" role="tablist" aria-label="Подразделы поездной работы">
+        {WORK_SUBS.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            aria-selected={sub === s.id}
+            className={`subtab ${sub === s.id ? "active" : ""}`}
+            onClick={() => setSub(s.id)}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      {sub === "train" && (
+        <div className="card form">
+          <h3>Поезд</h3>
+          <label className="field">
+            <span className="field-label">Откуда отправляемся</span>
+            <input
+              value={w.departure}
+              onChange={(e) => setW({ departure: e.target.value }, "departure")}
+              placeholder="Например, Рыбное"
+              maxLength={80}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Номер поезда</span>
+            <input
+              value={w.trainNumber}
+              onChange={(e) => setW({ trainNumber: e.target.value }, "trainNumber")}
+              placeholder="Например, 6123"
+              maxLength={20}
+            />
+          </label>
+          <div className="grid-2">
+            <label className="field">
+              <span className="field-label">Вес поезда, т</span>
+              <input
+                value={w.trainWeight}
+                onChange={(e) => setTrainNum("trainWeight", e.target.value)}
+                inputMode="decimal"
+                placeholder="Например, 6200"
+                aria-label="Вес поезда, т"
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Длина поезда, усл. ваг.</span>
+              <input
+                value={w.trainLength}
+                onChange={(e) => setTrainNum("trainLength", e.target.value)}
+                inputMode="decimal"
+                placeholder="Например, 75"
+                aria-label="Длина поезда, условных вагонов"
+              />
+            </label>
+          </div>
+          <label className="check-line">
+            <input
+              type="checkbox"
+              checked={w.extendedSection}
+              onChange={(e) => setW({ extendedSection: e.target.checked }, "extendedSection")}
+            />
+            <span>Удлинённый участок обслуживания</span>
+          </label>
+          {earn && (
+            <p className="hint">
+              Смена: {Math.round((earn.minutes / 60) * 10) / 10} ч (поездные{" "}
+              {Math.round((earn.trainMinutes / 60) * 10) / 10} ч, пассажиром{" "}
+              {Math.round((earn.passengerMinutes / 60) * 10) / 10} ч) · Заработок: {formatMoney(earn.total)}. Надбавки
+              считаются по настройкам в разделе «Заработок».
+            </p>
+          )}
+          <p className="hint">
+            Тяжеловесный поезд определяется по весу, длинносоставный — по длине. Удлинённый участок обслуживания
+            отмечайте вручную: это участок работы бригады длиннее обычного (свыше 250 км). Если вес и длина не указаны,
+            поездка считается одиночным следованием локомотива.
+          </p>
+        </div>
+      )}
+
+      {sub === "stretch" && (
+        <div className="card form">
+          <h3>Перегон</h3>
+          <div className="grid-2">
+            <label className="field">
+              <span className="field-label">Станция отправления</span>
+              <input
+                value={w.stretchFrom}
+                onChange={(e) => setW({ stretchFrom: e.target.value }, "stretchFrom")}
+                placeholder="Например, Рыбное"
+                maxLength={80}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Станция назначения</span>
+              <input
+                value={w.stretchTo}
+                onChange={(e) => setW({ stretchTo: e.target.value }, "stretchTo")}
+                placeholder="Например, Ожерелье"
+                maxLength={80}
+              />
+            </label>
+          </div>
+          <p className="hint">
+            Перегон: {w.stretchFrom || "—"} — {w.stretchTo || "—"}
+          </p>
+        </div>
+      )}
+
+      {sub === "stops" && (
+        <div className="card form">
+          <h3>Остановки</h3>
+          {w.stops.length === 0 ? (
+            <p className="hint">Остановок пока нет. Нажмите «Добавить остановку» и заполните поля.</p>
+          ) : (
+            <div className="stops-list">
+              {w.stops.map((stop, i) => (
+                <div key={stop.id} className="stop-card">
+                  <div className="stop-head">
+                    <strong>Остановка {i + 1}</strong>
+                    <button
+                      type="button"
+                      className="btn icon"
+                      onClick={() => removeStop(stop.id)}
+                      aria-label={`Удалить остановку ${i + 1}`}
+                    >
+                      <CrossIcon size={16} />
+                    </button>
+                  </div>
+                  <label className="field">
+                    <span className="field-label">Название остановки</span>
+                    <input
+                      value={stop.name}
+                      onChange={(e) => setStop(stop.id, { name: e.target.value }, "name")}
+                      placeholder="Например, Ожерелье"
+                      maxLength={80}
+                      aria-label={`Остановка ${i + 1}: название`}
+                    />
+                  </label>
+                  <div className="grid-2">
+                    <label className="field">
+                      <span className="field-label">Время прибытия</span>
+                      <input
+                        type="time"
+                        value={stop.arrival}
+                        onChange={(e) => setStopTime(stop, "arrival", e.target.value)}
+                        aria-label={`Остановка ${i + 1}: время прибытия`}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Время отправления</span>
+                      <input
+                        type="time"
+                        value={stop.departure}
+                        onChange={(e) => setStopTime(stop, "departure", e.target.value)}
+                        aria-label={`Остановка ${i + 1}: время отправления`}
+                      />
+                    </label>
+                  </div>
+                  <label className="field">
+                    <span className="field-label">Сколько минут простоял</span>
+                    <input
+                      value={String(stop.dwell)}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
+                        setStop(stop.id, { dwell: digits === "" ? 0 : Number(digits) }, "dwell");
+                      }}
+                      inputMode="numeric"
+                      aria-label={`Остановка ${i + 1}: минут простоял`}
+                    />
+                  </label>
+                </div>
+              ))}
+            </div>
+          )}
+          <button type="button" className="btn secondary btn-add" onClick={addStop}>
+            <PlusIcon size={18} />
+            <span>Добавить остановку</span>
+          </button>
+          <p className="hint">Минуты простоя считаются сами по времени прибытия и отправления. Можно поправить вручную.</p>
+        </div>
+      )}
+
+      {sub === "limits" && (
+        <div className="card form">
+          <h3>Ограничения скорости и пробы тормозов</h3>
+          <div className="field">
+            <span className="field-label">Ограничения скорости</span>
+            <HighlightTextarea
+              value={w.speedLimits}
+              marks={w.speedLimitsMarks}
+              onChange={(nextValue, nextMarks) =>
+                setW({ speedLimits: nextValue, speedLimitsMarks: nextMarks }, "speedLimits")
+              }
+              rows={5}
+              placeholder="Например: 142 км — 60 км/ч до отмены; кривая на 210 км — 80 км/ч"
+              ariaLabel="Ограничения скорости"
+            />
+          </div>
+          <div className="field">
+            <span className="field-label">Пробы тормозов</span>
+            <HighlightTextarea
+              value={w.brakeTests}
+              marks={w.brakeTestsMarks}
+              onChange={(nextValue, nextMarks) =>
+                setW({ brakeTests: nextValue, brakeTestsMarks: nextMarks }, "brakeTests")
+              }
+              rows={5}
+              placeholder="Например: 14:20, ст. Ожерелье — сокращённое опробование, тормоза действуют"
+              ariaLabel="Пробы тормозов"
+            />
+          </div>
+          <p className="hint">
+            Чтобы выделить текст цветом, выделите его в поле и нажмите кружок нужного цвета. Выделение сохраняется
+            вместе с поездкой. В отчёт текст попадает как обычно.
+          </p>
+        </div>
+      )}
+
+      {sub === "remarks" && (
+        <div className="card form">
+          <h3>Замечания и приказы по поездке</h3>
+          <textarea
+            value={w.remarks}
+            onChange={(e) => setW({ remarks: e.target.value }, "remarks")}
+            rows={6}
+            placeholder="Например: 14:05, приказ № 12 — позднее отправление; приказ № 15 — следование пассажиром до Ожерелья"
+            aria-label="Замечания и приказы по поездке"
+          />
+          <p className="hint">
+            Записывайте сюда приказы и замечания по поездке: позднее отправление, следование пассажиром, позднее
+            проследование КП и подобное. Данные сохраняются автоматически и попадают в отчёт.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ===== Сдача ===== */
+
+function SurrenderTab({ trip, commit }: TabProps) {
+  const s = trip.surrender;
+  const a = trip.acceptance;
+  const sme = trip.start.sme;
+  const setS = (patch: Partial<TripSurrender>, key: string) =>
+    commit((t) => ({ ...t, surrender: { ...t.surrender, ...patch } }), `surrender.${key}`);
+  const setP = (patch: Partial<TripPassenger>, key: string) =>
+    commit(
+      (t) => ({
+        ...t,
+        surrender: { ...t.surrender, passenger: { ...t.surrender.passenger, ...patch } },
+      }),
+      `surrender.passenger.${key}`,
+    );
+  const setMeter = (which: "meter" | "recuperation", field: keyof MeterValues, value: string) =>
+    commit(
+      (t) => ({
+        ...t,
+        surrender: { ...t.surrender, [which]: { ...t.surrender[which], [field]: value } },
+      }),
+      `surrender.${which}.${field}`,
+    );
+
+  return (
+    <div className="stack">
+      <div className="card form">
+        <h3>Сдача</h3>
+        <label className="field">
+          <span className="field-label">Дата и время сдачи</span>
+          <input
+            type="datetime-local"
+            value={s.handoverAt}
+            onChange={(e) => setS({ handoverAt: e.target.value }, "handoverAt")}
+            aria-label="Дата и время сдачи"
+          />
+        </label>
+        <div className="field">
+          <span className="field-label">Дата и время явки</span>
+          <div className="readonly-value" aria-label="Дата и время явки">
+            {formatReportAt(trip.start.reportAt) || "Не заполнено"}
+          </div>
+        </div>
+      </div>
+
+      <div className="card form">
+        <h3>Время приёмки</h3>
+        <div className="grid-2">
+          <label className="field">
+            <span className="field-label">Начало приёмки</span>
+            <input
+              type="time"
+              value={s.startTime}
+              onChange={(e) => setS({ startTime: e.target.value }, "startTime")}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Конец приёмки</span>
+            <input type="time" value={s.endTime} onChange={(e) => setS({ endTime: e.target.value }, "endTime")} />
+          </label>
+        </div>
+        <KpField
+          label="Проследование КП при заходе"
+          time={s.kpInTime}
+          onTracks={s.kpInOnTracks}
+          onTime={(v) => setS({ kpInTime: v }, "kpInTime")}
+          onTracksChange={(v) => setS({ kpInOnTracks: v }, "kpInTracks")}
+        />
+        <p className="hint">Нажмите «На путях», если КП на путях. Тогда время не нужно.</p>
+      </div>
+
+      <div className="card form">
+        <h3>Счётчики электроэнергии</h3>
+        <div className="list-rows">
+          <MeterBlock
+            title="Основной счётчик"
+            checked={s.meterChecked}
+            values={s.meter}
+            showSecond={sme}
+            previous={a.meter}
+            onCheck={(v) => setS({ meterChecked: v }, "meterChecked")}
+            onValue={(f, v) => setMeter("meter", f, v)}
+          />
+          <MeterBlock
+            title="Рекуперация"
+            checked={s.recuperationChecked}
+            values={s.recuperation}
+            showSecond={sme}
+            previous={a.recuperation}
+            onCheck={(v) => setS({ recuperationChecked: v }, "recupChecked")}
+            onValue={(f, v) => setMeter("recuperation", f, v)}
+          />
+        </div>
+      </div>
+
+      <div className="card form">
+        <h3>Ручные тормоза</h3>
+        <div className="check-row">
+          <span className="check-label">Ручные тормоза затянуты</span>
+          <CheckToggle
+            value={s.handBrakes}
+            onChange={(v) => setS({ handBrakes: v }, "handBrakes")}
+            label="Ручные тормоза затянуты"
+          />
+        </div>
+        <div className="counter-row">
+          <span className="check-label">Количество ручных тормозов, шт.</span>
+          <Counter
+            value={s.handBrakesCount}
+            onChange={(v) => setS({ handBrakesCount: v }, "handBrakesCount")}
+            label="Количество ручных тормозов"
+          />
+        </div>
+      </div>
+
+      <div className="card form">
+        <h3>Закрепление состава</h3>
+        <div className="check-row">
+          <span className="check-label">Состав закреплён</span>
+          <CheckToggle
+            value={s.trainSecured}
+            onChange={(v) => setS({ trainSecured: v }, "trainSecured")}
+            label="Состав закреплён"
+          />
+        </div>
+        <div className="counter-row">
+          <span className="check-label">Тормозных башмаков, шт.</span>
+          <Counter
+            value={s.shoesCount}
+            onChange={(v) => setS({ shoesCount: v }, "shoesCount")}
+            label="Тормозные башмаки"
+          />
+        </div>
+        <label className="field">
+          <span className="field-label">Номера башмаков</span>
+          <input
+            value={s.shoeNumbers}
+            onChange={(e) => setS({ shoeNumbers: e.target.value }, "shoeNumbers")}
+            placeholder="Например, 1, 2, 3, 4"
+            maxLength={120}
+          />
+        </label>
+      </div>
+
+      <div className="card form">
+        <h3>Следование пассажиром</h3>
+        <label className="field">
+          <span className="field-label">Номер поезда</span>
+          <input
+            value={s.passenger.trainNumber}
+            onChange={(e) => setP({ trainNumber: e.target.value }, "trainNumber")}
+            placeholder="Например, 6123"
+            maxLength={20}
+          />
+        </label>
+        <div className="grid-2">
+          <label className="field">
+            <span className="field-label">Время отправления</span>
+            <input
+              type="time"
+              value={s.passenger.departTime}
+              onChange={(e) => setP({ departTime: e.target.value }, "departTime")}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Время прибытия</span>
+            <input
+              type="time"
+              value={s.passenger.arriveTime}
+              onChange={(e) => setP({ arriveTime: e.target.value }, "arriveTime")}
+            />
+          </label>
+        </div>
+        <div className="grid-2">
+          <label className="field">
+            <span className="field-label">Станция отправления</span>
+            <input
+              value={s.passenger.departStation}
+              onChange={(e) => setP({ departStation: e.target.value }, "departStation")}
+              placeholder="Например, Бекасово"
+              maxLength={80}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Станция прибытия</span>
+            <input
+              value={s.passenger.arriveStation}
+              onChange={(e) => setP({ arriveStation: e.target.value }, "arriveStation")}
+              placeholder="Например, Рыбное"
+              maxLength={80}
+            />
+          </label>
+        </div>
+        <p className="hint">
+          Время в пути считается пассажирскими часами. Если время прибытия раньше времени отправления, поездка идёт через полночь. Эти часы входят в доход.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/* ===== Экипажная часть ===== */
+
+function GearTab({ trip, commit }: TabProps) {
+  return (
+    <div className="card form">
+      <h3>Осмотр экипажной части</h3>
+      <div className="check-row">
+        <span className="check-label">Осмотр экипажной части</span>
+        <CheckToggle
+          value={trip.runningGear}
+          onChange={(v) => commit((t) => ({ ...t, runningGear: v }), "gear")}
+          label="Осмотр экипажной части"
+        />
+      </div>
+      <p className="hint">✓ — осмотрено, ✗ — есть замечания. Нажмите на выбранную отметку, чтобы снять её.</p>
+    </div>
+  );
+}
+
