@@ -48,7 +48,7 @@ export const FONT_FAMILIES: { id: FontFamilyId; label: string }[] = [
 
 export const DEFAULT_APPEARANCE: Appearance = {
   theme: "dark",
-  accent: "amber",
+  accent: "red",
   fontSize: "medium",
   fontFamily: "geist",
 };
