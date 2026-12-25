@@ -85,7 +85,7 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
     if (r.status === "update") {
       setUpdateMsg({
         kind: "ok",
-        text: `Вышла версия ${r.info.version}. У вас ${APP_VERSION}.`,
+        text: `Вышла версия ${r.info.version}${r.info.prerelease ? " (бета)" : ""}. У вас ${APP_VERSION}.`,
         url: r.info.url,
       });
     } else if (r.status === "latest") {

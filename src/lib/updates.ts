@@ -29,6 +29,7 @@ export type UpdateInfo = {
   version: string;
   url: string;
   notes: string;
+  prerelease: boolean;
 };
 
 export type CheckResult =
@@ -41,6 +42,8 @@ type GitHubRelease = {
   tag_name?: string;
   html_url?: string;
   body?: string;
+  draft?: boolean;
+  prerelease?: boolean;
   assets?: { name?: string; browser_download_url?: string }[];
 };
 
@@ -60,7 +63,7 @@ export function isNewer(remote: string, local: string): boolean {
   return false;
 }
 
-/** Проверить последний релиз на GitHub. */
+/** Проверить последний релиз на GitHub. Учитывает и бета-версии (pre-release). */
 export async function checkForUpdate(): Promise<CheckResult> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return { status: "error", message: "Нет интернета." };
@@ -69,7 +72,7 @@ export async function checkForUpdate(): Promise<CheckResult> {
   const timer = setTimeout(() => ctrl.abort(), 10_000);
   let res: Response;
   try {
-    res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+    res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=10`, {
       headers: { Accept: "application/vnd.github+json" },
       signal: ctrl.signal,
       cache: "no-store",
@@ -81,18 +84,24 @@ export async function checkForUpdate(): Promise<CheckResult> {
   }
   if (res.status === 404) return { status: "none" };
   if (!res.ok) return { status: "error", message: `GitHub ответил ошибкой (${res.status}).` };
-  let data: GitHubRelease;
+  let list: GitHubRelease[];
   try {
-    data = (await res.json()) as GitHubRelease;
+    const raw: unknown = await res.json();
+    list = Array.isArray(raw) ? (raw as GitHubRelease[]) : [];
   } catch {
     return { status: "error", message: "GitHub вернул непонятный ответ." };
   }
+  const data = list.find((r) => r && r.draft !== true);
+  if (!data) return { status: "none" };
   const version = (data.tag_name ?? "").replace(/^v/i, "");
   if (!version) return { status: "error", message: "В последнем релизе не указана версия." };
   if (!isNewer(version, APP_VERSION)) return { status: "latest" };
   const apk = (data.assets ?? []).find((a) => a.name && a.name.toLowerCase().endsWith(".apk"));
   const url = apk?.browser_download_url || data.html_url || `https://github.com/${REPO}/releases/latest`;
-  return { status: "update", info: { version, url, notes: (data.body ?? "").trim() } };
+  return {
+    status: "update",
+    info: { version, url, notes: (data.body ?? "").trim(), prerelease: data.prerelease === true },
+  };
 }
 
 /** Открыть ссылку в браузере. В приложении Android — через системный браузер. */

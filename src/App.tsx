@@ -85,7 +85,10 @@ export default function App() {
       {update && !updateDismissed && (
         <div className="update-banner" role="status">
           <div className="update-banner-text">
-            <strong>Доступно обновление {update.version}</strong>
+            <strong>
+              Доступно обновление {update.version}
+              {update.prerelease ? " (бета)" : ""}
+            </strong>
             <span>У вас версия {APP_VERSION}. Нажмите «Скачать», установите новый APK.</span>
           </div>
           <div className="update-banner-actions">
