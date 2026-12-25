@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Помощник машиниста",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "identifier": "ru.pomoshchnik.mashinista",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self' https://accounts.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://accounts.google.com https://www.gstatic.com; img-src 'self' data: https://*.googleusercontent.com; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://api.github.com https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://www.gstatic.com; frame-src https://accounts.google.com; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {

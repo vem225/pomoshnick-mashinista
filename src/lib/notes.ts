@@ -1,4 +1,4 @@
-import { loadData, saveData } from "./storage";
+import { loadData, newId, saveData } from "./storage";
 
 export type Note = {
   id: string;
@@ -22,7 +22,7 @@ export function saveNotes(notes: Note[]): boolean {
 export function createNote(title: string, text: string): Note {
   const now = new Date().toISOString();
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     title: title.trim(),
     text: text.trim(),
     createdAt: now,

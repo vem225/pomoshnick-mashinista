@@ -222,7 +222,7 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
   const selectedTitle = Number.isNaN(selectedDate.getTime())
     ? selected
     : capitalize(selectedDate.toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
-  const selectedShifts = dayTrips(trips, selected);
+  const selectedShifts = useMemo(() => dayTrips(trips, selected), [trips, selected]);
   const monthTitle = capitalize(cursor.toLocaleDateString("ru-RU", { month: "long", year: "numeric" }));
   const monthStats = useMemo(() => {
     const range = monthRange(year, month);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { HistoryIcon, TrainIcon } from "../components/icons";
+import { newId } from "../lib/storage";
 import TripEditor from "./TripEditor";
 import TripHistory from "./TripHistory";
 
@@ -51,7 +52,7 @@ export default function TripsScreen({ onEditingChange }: { onEditingChange?: (ed
         <button
           type="button"
           className="btn primary trip-new"
-          onClick={() => openEditor(crypto.randomUUID(), { kind: "home" })}
+          onClick={() => openEditor(newId(), { kind: "home" })}
         >
           <TrainIcon size={24} />
           <span>Новая поездка</span>

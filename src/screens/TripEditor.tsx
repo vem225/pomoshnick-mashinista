@@ -27,6 +27,7 @@ import {
 } from "../lib/trips";
 import { HISTORY_LIMIT, loadTripHistory, removeTripHistory, saveTripHistory, type TripHistory } from "../lib/tripHistory";
 import { formatMoney, loadEarnings, tripEarnings } from "../lib/earnings";
+import { newId } from "../lib/storage";
 import { SandTab } from "./SandTab";
 
 type Commit = (updater: (trip: Trip) => Trip, key: string) => void;
@@ -904,7 +905,7 @@ function WorkTab({ trip, commit }: TabProps) {
     commit((t) => ({ ...t, work: { ...t.work, ...patch } }), `work.${key}`);
 
   const addStop = () => {
-    const id = crypto.randomUUID();
+    const id = newId();
     commit(
       (t) => ({
         ...t,

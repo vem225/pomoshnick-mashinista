@@ -1,8 +1,15 @@
 [package]
 name = "pomoshchnik-mashinista"
-version = "0.1.0"
+version = "0.2.1"
 description = "Помощник машиниста"
 edition = "2021"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
 
 [lib]
 name = "pomoshchnik_mashinista_lib"

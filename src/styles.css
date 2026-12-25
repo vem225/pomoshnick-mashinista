@@ -785,6 +785,67 @@ textarea {
   cursor: pointer;
 }
 
+/* ===== Улучшения отзывчивости и внешнего вида ===== */
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  background: radial-gradient(120% 60% at 50% 0%, var(--accent-soft) 0%, transparent 60%), var(--bg);
+  overscroll-behavior: none;
+}
+
+button {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.btn,
+.chip,
+.segment,
+.tab,
+.card,
+.kb-head,
+.history-head {
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease,
+    transform 0.08s ease;
+}
+
+@media (hover: hover) {
+  .btn.primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  .btn.secondary:hover:not(:disabled),
+  .chip:hover,
+  .segment:hover {
+    border-color: var(--accent);
+  }
+
+  .card:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  }
+}
+
+input,
+textarea {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
 /* ===== Поля и сетки ===== */
 
 .grid-2 {

@@ -124,17 +124,35 @@ export function parseBackup(text: string): Backup {
   return { app: APP_ID, version: Number(r.version) || BACKUP_VERSION, savedAt: r.savedAt, data };
 }
 
-/** Заменить все данные приложения на данные из копии. */
+/** Заменить все данные приложения на данные из копии. При ошибке возвращает прежние данные. */
 export function applyBackup(b: Backup): void {
   const keys: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
     if (key && key.startsWith(DATA_PREFIX)) keys.push(key);
   }
-  for (const key of keys) localStorage.removeItem(key);
-  for (const [key, value] of Object.entries(b.data)) {
-    if (!key.startsWith(DATA_PREFIX)) continue;
-    localStorage.setItem(key, value);
+  const previous = new Map<string, string>();
+  for (const key of keys) previous.set(key, localStorage.getItem(key) ?? "");
+  try {
+    for (const key of keys) localStorage.removeItem(key);
+    for (const [key, value] of Object.entries(b.data)) {
+      if (!key.startsWith(DATA_PREFIX)) continue;
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // Не хватило места или хранилище недоступно — возвращаем всё как было.
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(DATA_PREFIX)) localStorage.removeItem(key);
+    }
+    for (const [key, value] of previous) {
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+        // ignore
+      }
+    }
+    throw new Error("Не удалось записать данные из копии: не хватает места на устройстве. Прежние данные сохранены.");
   }
 }
 

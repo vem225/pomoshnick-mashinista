@@ -1,4 +1,4 @@
-import { loadData, saveData } from "./storage";
+import { loadData, newId, saveData } from "./storage";
 
 export type Check = "ok" | "bad" | null;
 
@@ -403,7 +403,7 @@ function person(value: unknown): CrewPerson {
   return { name: text(p.name), tab: text(p.tab) };
 }
 
-export function createEmptyTrip(id: string = crypto.randomUUID()): Trip {
+export function createEmptyTrip(id: string = newId()): Trip {
   const now = new Date().toISOString();
   return {
     id,

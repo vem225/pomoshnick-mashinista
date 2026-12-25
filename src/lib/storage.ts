@@ -7,6 +7,16 @@
 const PREFIX = "pm:";
 export const STORAGE_ERROR_EVENT = "pm-storage-error";
 
+/** Уникальный идентификатор с запасным вариантом, если crypto.randomUUID недоступен. */
+export function newId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  } catch {
+    // например, на странице без защищённого соединения
+  }
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function loadData<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(PREFIX + key);

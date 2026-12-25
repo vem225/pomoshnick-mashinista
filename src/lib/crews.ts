@@ -1,4 +1,4 @@
-import { loadData, saveData } from "./storage";
+import { loadData, newId, saveData } from "./storage";
 
 /** Сохранённая локомотивная бригада: название, ТЧМ и ТЧМП (фамилия и табельный номер). */
 export type Crew = {
@@ -23,7 +23,7 @@ export function loadCrews(): Crew[] {
   return raw
     .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === "object")
     .map((c) => ({
-      id: str(c.id) || crypto.randomUUID(),
+      id: str(c.id) || newId(),
       name: str(c.name),
       tchmName: str(c.tchmName),
       // Старый формат: tchm/tchmp были только табельными номерами.
@@ -46,7 +46,7 @@ export function createCrew(
   tchmpTab: string,
 ): Crew {
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     name: name.trim(),
     tchmName: tchmName.trim(),
     tchmTab: tchmTab.trim(),

@@ -76,10 +76,11 @@ export function parseNum(value: string): number {
 
 export function formatMoney(value: number): string {
   const n = Math.round(value);
-  return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(n)} ₽`;
+  return `${moneyFormat.format(n)} ₽`;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const moneyFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 
 /** Минуты в окне 00:00–06:00 внутри интервала [start, end]. */
 function nightMinutes(start: Date, end: Date): number {
