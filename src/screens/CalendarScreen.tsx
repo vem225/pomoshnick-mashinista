@@ -498,6 +498,15 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
     const range = monthRange(year, month);
     return periodStats(trips, earn, range.from, range.to, manualShifts);
   }, [trips, earn, year, month, manualShifts]);
+  // Аванс — с 1 по 14 число, зарплата — с 15 числа до конца месяца.
+  const advanceStats = useMemo(() => {
+    const range = monthRange(year, month);
+    return periodStats(trips, earn, range.from, `${monthKey(year, month)}-14`, manualShifts);
+  }, [trips, earn, year, month, manualShifts]);
+  const salaryStats = useMemo(() => {
+    const range = monthRange(year, month);
+    return periodStats(trips, earn, `${monthKey(year, month)}-15`, range.to, manualShifts);
+  }, [trips, earn, year, month, manualShifts]);
   const dayStats = useMemo(
     () => periodStats(selectedShifts, earn, undefined, undefined, selectedManual),
     [selectedShifts, earn, selectedManual],
@@ -626,6 +635,14 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
           <div className="cal-sum-item">
             <span className="cal-sum-label">Заработано за месяц</span>
             <strong>{formatMoney(monthStats.total)}</strong>
+          </div>
+          <div className="cal-sum-item">
+            <span className="cal-sum-label">Аванс (1–14 число)</span>
+            <strong>{formatMoney(advanceStats.total)}</strong>
+          </div>
+          <div className="cal-sum-item">
+            <span className="cal-sum-label">Зарплата (с 15 числа)</span>
+            <strong>{formatMoney(salaryStats.total)}</strong>
           </div>
           <div className="cal-sum-item">
             <span className="cal-sum-label">Смен</span>
