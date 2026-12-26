@@ -20,6 +20,7 @@ import {
   hasLocalContent,
   isSignedIn,
   restoreFromCloud,
+  hasPendingSignIn,
   resumePendingSignIn,
   saveToCloud,
   signInWithGoogle,
@@ -209,25 +210,40 @@ export function initCloudSync(): () => void {
 
   // Возврат в приложение из браузера или запуск после закрытия: завершаем начатый вход.
   let resuming = false;
-  const resume = () => {
-    if (resuming || isSignedIn()) return;
+  let resumeTimer: number | null = null;
+  const scheduleResume = (left: number): void => {
+    if (isSignedIn()) {
+      resuming = false;
+      return;
+    }
     resuming = true;
     void resumePendingSignIn()
-      .then((acc) => {
-        if (!acc) return;
-        setStatus({ conflict: null, lastError: "" });
-        if (hasLocalContent()) updateSyncState({ dirty: true });
-        if (!getSyncState().auto) return;
-        syncNow(true)
-          .then((outcome) => {
-            if (outcome === "restored") reloadSoon();
-          })
-          .catch(() => {});
+      .then(async (acc) => {
+        if (acc) {
+          resuming = false;
+          setStatus({ conflict: null, lastError: "" });
+          if (hasLocalContent()) updateSyncState({ dirty: true });
+          if (!getSyncState().auto) return;
+          syncNow(true)
+            .then((outcome) => {
+              if (outcome === "restored") reloadSoon();
+            })
+            .catch(() => {});
+          return;
+        }
+        if (left > 0 && (await hasPendingSignIn())) {
+          resumeTimer = window.setTimeout(() => scheduleResume(left - 1), 2000);
+        } else {
+          resuming = false;
+        }
       })
-      .catch(() => {})
-      .finally(() => {
+      .catch(() => {
         resuming = false;
       });
+  };
+  const resume = () => {
+    if (resuming || isSignedIn()) return;
+    scheduleResume(10);
   };
   const onVisible = () => {
     if (document.visibilityState === "visible") resume();
@@ -253,6 +269,7 @@ export function initCloudSync(): () => void {
     window.removeEventListener("focus", resume);
     window.removeEventListener("pageshow", resume);
     window.clearTimeout(timer);
+    if (resumeTimer !== null) window.clearTimeout(resumeTimer);
     if (autoTimer !== null) {
       window.clearTimeout(autoTimer);
       autoTimer = null;

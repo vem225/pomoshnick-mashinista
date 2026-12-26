@@ -306,18 +306,70 @@ type PollData = {
 
 type PendingSignIn = { device: string; at: number };
 
-function getPendingSignIn(): PendingSignIn | null {
+const signInEvents: string[] = [];
+
+function logSignIn(text: string): void {
+  try {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, "0");
+    signInEvents.push(`${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${text}`);
+    if (signInEvents.length > 16) signInEvents.splice(0, signInEvents.length - 16);
+    window.dispatchEvent(new Event("pm:cloud-log"));
+  } catch {
+    // ignore
+  }
+}
+
+/** Последние шаги входа — для диагностики на устройстве. */
+export function getSignInLog(): string[] {
+  return [...signInEvents];
+}
+
+/** Вызов команды Android-приложения (в браузере возвращает null). */
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
+  if (!isTauri()) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<T>(cmd, args);
+  } catch {
+    return null;
+  }
+}
+
+async function getPendingSignIn(): Promise<PendingSignIn | null> {
+  if (isTauri()) {
+    const native = await tauriInvoke<string | null>("get_pending_signin");
+    if (native) {
+      try {
+        const parsed = JSON.parse(native) as Partial<PendingSignIn>;
+        if (typeof parsed.device === "string" && parsed.device) {
+          return { device: parsed.device, at: typeof parsed.at === "number" ? parsed.at : 0 };
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
   const raw = readRaw<Partial<PendingSignIn> | null>(PENDING_KEY, null);
   if (!raw || typeof raw.device !== "string" || raw.device === "") return null;
   return { device: raw.device, at: typeof raw.at === "number" ? raw.at : 0 };
 }
 
-function setPendingSignIn(device: string): void {
-  writeRaw(PENDING_KEY, { device, at: Date.now() });
+async function setPendingSignIn(device: string): Promise<void> {
+  const value = { device, at: Date.now() };
+  writeRaw(PENDING_KEY, value);
+  // На Android дополнительно пишем файл в папку приложения: localStorage может не успеть сохраниться на диск.
+  await tauriInvoke("set_pending_signin", { data: JSON.stringify(value) });
 }
 
-function clearPendingSignIn(): void {
+async function clearPendingSignIn(): Promise<void> {
   removeRaw(PENDING_KEY);
+  await tauriInvoke("clear_pending_signin");
+}
+
+/** Есть ли незавершённая попытка входа. */
+export async function hasPendingSignIn(): Promise<boolean> {
+  return (await getPendingSignIn()) !== null;
 }
 
 async function pollSignIn(device: string): Promise<PollData | null> {
@@ -352,6 +404,7 @@ function storeSession(data: PollData): Account {
   }
   writeRaw(ACCOUNT_KEY, account);
   tokenCache = null;
+  logSignIn("Вход сохранён на устройстве");
   try {
     window.dispatchEvent(new Event("pm:cloud-session"));
   } catch {
@@ -362,26 +415,35 @@ function storeSession(data: PollData): Account {
 
 /**
  * Завершить вход, начатый до перезапуска приложения или до возврата из браузера.
- * Номер попытки входа хранится на устройстве, поэтому вход не теряется,
- * если Android закрыл приложение, пока пользователь был в браузере.
+ * Номер попытки входа хранится на устройстве (в Android — ещё и файлом),
+ * поэтому вход не теряется, если Android закрыл приложение, пока пользователь был в браузере.
  */
 export async function resumePendingSignIn(): Promise<Account | null> {
   if (isSignedIn()) {
-    clearPendingSignIn();
+    await clearPendingSignIn();
     return null;
   }
-  const pending = getPendingSignIn();
+  const pending = await getPendingSignIn();
   if (!pending) return null;
   if (pending.at && Date.now() - pending.at > 12 * 60 * 1000) {
-    clearPendingSignIn();
+    logSignIn("Незавершённый вход устарел");
+    await clearPendingSignIn();
     return null;
   }
+  logSignIn("Проверяю незавершённый вход");
   const data = await pollSignIn(pending.device);
-  if (!data || data.status === "pending") return null;
-  clearPendingSignIn();
-  if (data.status === "ok" && typeof data.refreshToken === "string" && data.refreshToken) {
-    return storeSession(data);
+  if (!data) {
+    logSignIn("Нет связи с сайтом входа");
+    return null;
   }
+  if (data.status === "pending") return null;
+  await clearPendingSignIn();
+  if (data.status === "ok" && typeof data.refreshToken === "string" && data.refreshToken) {
+    const acc = storeSession(data);
+    logSignIn("Вход завершён после возврата в приложение");
+    return acc;
+  }
+  logSignIn(`Вход не удался: ${data.message || data.status || "нет ответа"}`);
   return null;
 }
 
@@ -391,28 +453,31 @@ export async function signInWithGoogle(): Promise<Account> {
     throw new Error("Нет интернета. Подключитесь к сети и попробуйте снова.");
   }
   const device = randomDeviceId();
-  setPendingSignIn(device);
+  await setPendingSignIn(device);
+  logSignIn("Начинаю вход через Google");
   const startUrl = `${SITE_URL}/oauth/start?device=${device}`;
   let popup: Window | null = null;
   if (isTauri()) {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("open_external_url", { url: startUrl });
+      logSignIn("Открыл страницу Google в браузере");
     } catch (e) {
-      clearPendingSignIn();
+      logSignIn("Не удалось открыть браузер");
+      await clearPendingSignIn();
       throw e;
     }
   } else {
     popup = window.open(startUrl, "pm-google-signin", "width=520,height=700");
     if (!popup) {
-      clearPendingSignIn();
+      await clearPendingSignIn();
       throw new Error("Окно входа не открылось. Разрешите всплывающие окна и попробуйте снова.");
     }
   }
   const deadline = Date.now() + 5 * 60 * 1000;
   while (Date.now() < deadline) {
     await sleep(1500);
-    const pending = getPendingSignIn();
+    const pending = await getPendingSignIn();
     if (!pending || pending.device !== device) {
       // Вход уже завершён при возврате в приложение (например, после перезапуска страницы).
       if (isSignedIn()) {
@@ -426,18 +491,21 @@ export async function signInWithGoogle(): Promise<Account> {
           return acc;
         }
       }
+      logSignIn("Попытка входа прервана");
       throw new Error("Вход через Google не выполнен. Попробуйте ещё раз.");
     }
     const data = await pollSignIn(device);
     if (!data || data.status === "pending") {
       if (popup && popup.closed) {
-        clearPendingSignIn();
+        logSignIn("Окно входа закрыто");
+        await clearPendingSignIn();
         throw new Error("Вход отменён: окно закрыто.");
       }
       continue;
     }
-    clearPendingSignIn();
+    await clearPendingSignIn();
     if (data.status === "ok" && typeof data.refreshToken === "string" && data.refreshToken) {
+      logSignIn("Сайт подтвердил вход");
       const account = storeSession(data);
       try {
         if (popup && !popup.closed) popup.close();
@@ -446,9 +514,11 @@ export async function signInWithGoogle(): Promise<Account> {
       }
       return account;
     }
+    logSignIn(`Вход не удался: ${data.message || data.status || "нет ответа"}`);
     throw new Error(data.message || "Вход через Google не выполнен.");
   }
-  clearPendingSignIn();
+  logSignIn("Время на вход истекло");
+  await clearPendingSignIn();
   throw new Error("Время на вход истекло. Попробуйте ещё раз.");
 }
 
@@ -470,9 +540,11 @@ async function refreshAccessToken(): Promise<string> {
   }
   if (!res.ok || !data.accessToken) {
     if (data.error === "invalid_grant" || data.error === "invalid_request" || res.status === 400) {
+      logSignIn(`Google отклонил вход: ${data.error || res.status}`);
       forgetSession();
       throw new Error("Вход в Google истёк. Войдите снова.");
     }
+    logSignIn(`Google не выдал доступ: ${data.error || res.status}`);
     throw new Error("Не удалось подтвердить вход в Google. Попробуйте ещё раз.");
   }
   const ttlSec = Math.max(60, Number(data.expiresIn) || 3600);

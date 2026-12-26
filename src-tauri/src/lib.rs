@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
@@ -197,6 +198,46 @@ async fn google_oauth_browser(app: tauri::AppHandle, client_id: String) -> Resul
     .map_err(|e| format!("Ошибка входа: {e}"))?
 }
 
+/// Файл с незавершённой попыткой входа (номер устройства и время).
+fn pending_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Не удалось найти папку данных: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку данных: {e}"))?;
+    Ok(dir.join("pending_signin.json"))
+}
+
+#[tauri::command]
+fn set_pending_signin(app: tauri::AppHandle, data: String) -> Result<(), String> {
+    let path = pending_path(&app)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, data.as_bytes()).map_err(|e| format!("Не удалось сохранить вход: {e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("Не удалось сохранить вход: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_pending_signin(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = pending_path(&app)?;
+    match std::fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => Ok(Some(text)),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Не удалось прочитать вход: {e}")),
+    }
+}
+
+#[tauri::command]
+fn clear_pending_signin(app: tauri::AppHandle) -> Result<(), String> {
+    let path = pending_path(&app)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Не удалось удалить вход: {e}")),
+    }
+}
+
 /// Открыть внешнюю ссылку (например, на релиз GitHub) в системном браузере.
 #[tauri::command]
 fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
@@ -213,7 +254,13 @@ fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![google_oauth_browser, open_external_url])
+        .invoke_handler(tauri::generate_handler![
+            google_oauth_browser,
+            open_external_url,
+            set_pending_signin,
+            get_pending_signin,
+            clear_pending_signin
+        ])
         .run(tauri::generate_context!())
         .expect("Ошибка запуска приложения «Помощник машиниста»");
 }
