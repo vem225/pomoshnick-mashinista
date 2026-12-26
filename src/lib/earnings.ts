@@ -362,7 +362,13 @@ function computeManualShiftEarnings(
   addPassengerLeg(map, fallbackDate, shift.passengerTo.departTime, shift.passengerTo.arriveTime);
   addPassengerLeg(map, fallbackDate, shift.passengerBack.departTime, shift.passengerBack.arriveTime);
 
-  return buildEarnings(map, settings, { singleLoco: false, heavy: false, extended: false });
+  const weight = parseNum(shift.trainWeight);
+  const length = parseNum(shift.trainLength);
+  return buildEarnings(map, settings, {
+    singleLoco: weight === 0 && length === 0,
+    heavy: (weight > 0 && weight >= settings.heavyWeight) || (length > 0 && length >= settings.longLength),
+    extended: shift.extendedSection,
+  });
 }
 
 /** Заработок за ручную смену из календаря. */

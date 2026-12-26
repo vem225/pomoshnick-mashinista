@@ -289,11 +289,24 @@ function ManualShiftForm({
       </label>
       {crews.length > 0 && (
         <div className="chips">
-          {crews.map((c) => (
-            <button key={c.id} type="button" className="chip" onClick={() => set({ crew: c.name })}>
-              {c.name}
-            </button>
-          ))}
+          {crews.map((c) => {
+            const people = [
+              c.tchmName.trim() && `ТЧМ ${crewPersonText(c.tchmName, c.tchmTab)}`,
+              c.tchmpName.trim() && `ТЧМП ${crewPersonText(c.tchmpName, c.tchmpTab)}`,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className="chip"
+                onClick={() => set({ crew: people || c.name })}
+              >
+                {c.name}
+              </button>
+            );
+          })}
         </div>
       )}
       <label className="check-line">
@@ -324,13 +337,43 @@ function ManualShiftForm({
           />
         </label>
       </div>
+      <div className="grid-2">
+        <label className="field">
+          <span className="field-label">Вес поезда, т</span>
+          <input
+            value={shift.trainWeight}
+            onChange={(e) => set({ trainWeight: e.target.value.replace(/[^\d.,]/g, "").slice(0, 8) })}
+            inputMode="decimal"
+            placeholder="Например, 6200"
+            aria-label="Вес поезда, т"
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Длина поезда, усл. ваг.</span>
+          <input
+            value={shift.trainLength}
+            onChange={(e) => set({ trainLength: e.target.value.replace(/[^\d.,]/g, "").slice(0, 6) })}
+            inputMode="decimal"
+            placeholder="Например, 75"
+            aria-label="Длина поезда, условных вагонов"
+          />
+        </label>
+      </div>
+      <label className="check-line">
+        <input
+          type="checkbox"
+          checked={shift.extendedSection}
+          onChange={(e) => set({ extendedSection: e.target.checked })}
+        />
+        <span>Удлинённый участок обслуживания</span>
+      </label>
       {legFields("passengerTo", "Следование пассажиром: туда", "Туда")}
       {legFields("passengerBack", "Следование пассажиром: обратно", "Обратно")}
       <p className="hint">
         {shift.passengerOnly
           ? "Вся смена считается следованием пассажиром. Время можно указать в полях следования пассажиром."
           : "Заработок по часам: первые 12 ч смены — поездная работа, всё свыше 12 ч и следование пассажиром — пассажиром."}{" "}
-        Ночные и другие надбавки — из «Настроек» → «Заработок». Если время сдачи раньше времени явки, смена заканчивается на следующий день.
+        Ночные и другие надбавки — из «Настроек» → «Заработок». Вес и длина поезда — для тяжеловесного и длинносоставного. Если не указаны ни вес, ни длина, смена считается одиночным следованием локомотива. Если время сдачи раньше времени явки, смена заканчивается на следующий день.
       </p>
       {canSave && totalDuration > 0 ? (
         <p className="hint">Длительность смены: {formatDuration(totalDuration)}.</p>

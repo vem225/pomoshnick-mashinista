@@ -15,6 +15,9 @@ export type ManualShift = {
   reportTime: string; // время явки, HH:MM
   handoverTime: string; // время сдачи, HH:MM
   passengerOnly: boolean; // вся смена — только следование пассажиром
+  trainWeight: string; // вес поезда, т
+  trainLength: string; // длина поезда, усл. ваг.
+  extendedSection: boolean; // удлинённый участок обслуживания
   passengerTo: PassengerLeg; // следование пассажиром туда
   passengerBack: PassengerLeg; // следование пассажиром обратно
 };
@@ -34,6 +37,9 @@ export function emptyManualShift(date: string): ManualShift {
     reportTime: "",
     handoverTime: "",
     passengerOnly: false,
+    trainWeight: "",
+    trainLength: "",
+    extendedSection: false,
     passengerTo: emptyLeg(),
     passengerBack: emptyLeg(),
   };
@@ -58,6 +64,9 @@ function normalizeShift(raw: unknown, index: number): ManualShift {
     reportTime: text(s.reportTime),
     handoverTime: text(s.handoverTime),
     passengerOnly: s.passengerOnly === true,
+    trainWeight: text(s.trainWeight),
+    trainLength: text(s.trainLength),
+    extendedSection: s.extendedSection === true,
     passengerTo: leg(s.passengerTo),
     passengerBack: leg(s.passengerBack),
   };
