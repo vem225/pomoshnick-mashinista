@@ -132,6 +132,15 @@ export type TripSurrender = {
   shoeNumbers: string; // номера башмаков
 };
 
+/** Получение документов: справочные сведения для оформления документов. */
+export type TripDocuments = {
+  track: string; // путь, на котором стоит локомотив (только вручную)
+  station: string; // станция отправления
+  licenseNumber: string; // номер удостоверения помощника машиниста
+  offShoes: Check; // съезжали с тормозных башмаков
+  onAir: Check; // брали локомотив на воздух
+};
+
 export type Trip = {
   id: string;
   createdAt: string;
@@ -143,6 +152,7 @@ export type Trip = {
   acceptance: TripAcceptance;
   runningGear: Check;
   sandAcceptance: TripSand; // пескоподача при приёмке
+  documents: TripDocuments; // получение документов
   work: TripWork; // поездная работа
   sandSurrender: TripSand; // пескоподача при сдаче
   surrender: TripSurrender; // сдача
@@ -269,6 +279,21 @@ export function emptyMeter(): MeterValues {
 
 export function emptyPassenger(): TripPassenger {
   return { trainNumber: "", departStation: "", departTime: "", arriveStation: "", arriveTime: "" };
+}
+
+export function emptyDocuments(): TripDocuments {
+  return { track: "", station: "", licenseNumber: "", offShoes: null, onAir: null };
+}
+
+function normalizeDocuments(value: unknown): TripDocuments {
+  const d = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  return {
+    track: text(d.track),
+    station: text(d.station),
+    licenseNumber: text(d.licenseNumber),
+    offShoes: check(d.offShoes),
+    onAir: check(d.onAir),
+  };
 }
 
 export function emptySurrender(): TripSurrender {
@@ -446,6 +471,7 @@ export function createEmptyTrip(id: string = newId()): Trip {
     },
     runningGear: null,
     sandAcceptance: emptySand(),
+    documents: emptyDocuments(),
     work: {
       departure: "",
       trainNumber: "",
@@ -529,6 +555,7 @@ export function normalizeTrip(raw: unknown): Trip {
     },
     runningGear: check(r.runningGear),
     sandAcceptance: normalizeSand(r.sandAcceptance ?? r.sand),
+    documents: normalizeDocuments(r.documents),
     work: normalizeWork(r.work),
     sandSurrender: normalizeSand(r.sandSurrender),
     surrender: normalizeSurrender(r.surrender),
@@ -554,6 +581,7 @@ export function isTripEmpty(trip: Trip): boolean {
       t.acceptance,
       t.runningGear,
       t.sandAcceptance,
+      t.documents,
       t.work,
       t.sandSurrender,
       t.surrender,

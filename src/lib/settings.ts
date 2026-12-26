@@ -73,6 +73,41 @@ export function saveAppearance(appearance: Appearance): boolean {
   return saveData(KEY, appearance);
 }
 
+/** Данные работника для раздела «Получение документов». */
+export type DriverRole = "tchm" | "tchmp";
+export type DriverProfile = {
+  role: DriverRole;
+  name: string; // фамилия
+  tab: string; // табельный номер
+  licenseNumber: string; // номер удостоверения помощника машиниста
+  depot: string; // депо приписки
+  station: string; // станция отправления
+};
+
+export const DRIVER_ROLES: { id: DriverRole; label: string }[] = [
+  { id: "tchm", label: "ТЧМ" },
+  { id: "tchmp", label: "ТЧМП" },
+];
+
+const PROFILE_KEY = "driverProfile";
+
+export function loadDriverProfile(): DriverProfile {
+  const raw = loadData<Partial<DriverProfile>>(PROFILE_KEY, {});
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  return {
+    role: raw.role === "tchmp" ? "tchmp" : "tchm",
+    name: str(raw.name),
+    tab: str(raw.tab),
+    licenseNumber: str(raw.licenseNumber),
+    depot: str(raw.depot),
+    station: str(raw.station),
+  };
+}
+
+export function saveDriverProfile(profile: DriverProfile): boolean {
+  return saveData(PROFILE_KEY, profile);
+}
+
 /** Применить оформление ко всему документу. */
 export function applyAppearance(a: Appearance): void {
   const root = document.documentElement;

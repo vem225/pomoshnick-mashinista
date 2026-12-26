@@ -28,6 +28,7 @@ import {
 import { HISTORY_LIMIT, loadTripHistory, removeTripHistory, saveTripHistory, type TripHistory } from "../lib/tripHistory";
 import { formatMoney, loadEarnings, tripEarnings } from "../lib/earnings";
 import { newId } from "../lib/storage";
+import { DRIVER_ROLES, loadDriverProfile } from "../lib/settings";
 import { SandTab } from "./SandTab";
 
 type Commit = (updater: (trip: Trip) => Trip, key: string) => void;
@@ -38,6 +39,7 @@ const TABS = [
   { id: "acceptance", label: "Приёмка" },
   { id: "gear", label: "Экипажная часть" },
   { id: "sandAcceptance", label: "Пескоподача при приёмке" },
+  { id: "documents", label: "Получение документов" },
   { id: "work", label: "Поездная работа" },
   { id: "sandSurrender", label: "Пескоподача при сдаче" },
   { id: "surrender", label: "Сдача" },
@@ -249,6 +251,7 @@ export default function TripEditor({
             }
           />
         )}
+        {tab === "documents" && <DocumentsTab trip={trip} commit={commit} />}
         {tab === "work" && <WorkTab trip={trip} commit={commit} />}
         {tab === "sandSurrender" && (
           <SandTab
@@ -876,6 +879,116 @@ function AcceptanceTab({ trip, commit }: TabProps) {
         {!sme && (
           <p className="hint">Поля «СМЕ: Секция А(1)» и «СМЕ: Секция Б(2)» появятся, если в «Начале» отмечено «СМЕ».</p>
         )}
+      </div>
+    </div>
+  );
+}
+
+/* ===== Получение документов ===== */
+
+function DocumentsTab({ trip, commit }: TabProps) {
+  const profile = loadDriverProfile();
+  const d = trip.documents;
+  const s = trip.start;
+  const setD = (patch: Partial<typeof d>, key: string) =>
+    commit((t) => ({ ...t, documents: { ...t.documents, ...patch } }), `docs.${key}`);
+  const loco = [s.locomotive.trim(), s.locomotiveNumber.trim()].filter(Boolean).join(" ") || "—";
+  const crewRows: { role: string; text: string }[] = [
+    { role: DRIVER_ROLES[0].label, text: [s.crew.tchm.name.trim(), s.crew.tchm.tab.trim()].filter(Boolean).join(", ") || "—" },
+    { role: DRIVER_ROLES[1].label, text: [s.crew.tchmp.name.trim(), s.crew.tchmp.tab.trim()].filter(Boolean).join(", ") || "—" },
+    ...s.crew.extra.map((p, i) => ({
+      role: EXTRA_LABELS[i],
+      text: [p.name.trim(), p.tab.trim()].filter(Boolean).join(", ") || "—",
+    })),
+  ];
+  const myRole = DRIVER_ROLES.find((r) => r.id === profile.role)?.label ?? "";
+
+  return (
+    <div className="stack">
+      <div className="card form">
+        <h3>Получение документов</h3>
+        <p className="hint">
+          Справочные сведения для получения документов. Они сохраняются в поездке и не влияют на расчёт заработка.
+        </p>
+        <div className="field">
+          <span className="field-label">Локомотивная бригада</span>
+          <div className="readonly-list">
+            {crewRows.map((r) => (
+              <div className="readonly-row" key={r.role}>
+                <span className="muted">{r.role}</span>
+                <span>{r.text}</span>
+              </div>
+            ))}
+          </div>
+          <p className="hint">
+            Бригада берётся из раздела «Начало». Ваша должность: {" "}
+            {myRole}
+            {profile.name.trim() ? `, ${profile.name.trim()}` : ""}
+            {profile.depot.trim() ? `, депо приписки ${profile.depot.trim()}` : ""}. Изменить можно в «Настройках».
+          </p>
+        </div>
+        <div className="field">
+          <span className="field-label">Серия и номер локомотива</span>
+          <div className="readonly-value" aria-label="Серия и номер локомотива">
+            {loco}
+          </div>
+          <p className="hint">Берётся из раздела «Начало».</p>
+        </div>
+        <label className="field">
+          <span className="field-label">Путь, на котором стоите</span>
+          <input
+            value={d.track}
+            onChange={(e) => setD({ track: e.target.value }, "track")}
+            placeholder="Например, 5"
+            maxLength={30}
+          />
+          <p className="hint">Записывается вручную.</p>
+        </label>
+      </div>
+
+      <div className="card form">
+        <h3>Данные для документов</h3>
+        <label className="field">
+          <span className="field-label">Станция отправления</span>
+          <input
+            value={d.station || profile.station}
+            onChange={(e) => setD({ station: e.target.value }, "station")}
+            placeholder="Например, Рыбное"
+            maxLength={80}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Номер удостоверения помощника машиниста</span>
+          <input
+            value={d.licenseNumber || profile.licenseNumber}
+            onChange={(e) => setD({ licenseNumber: e.target.value }, "licenseNumber")}
+            placeholder="Например, 1234"
+            maxLength={40}
+          />
+        </label>
+        <p className="hint">
+          По умолчанию подставляются станция и удостоверение из «Настроек». Здесь их можно поменять для этой поездки.
+        </p>
+      </div>
+
+      <div className="card form">
+        <h3>Отметки</h3>
+        <div className="check-row">
+          <span className="check-label">Съезжали с тормозных башмаков</span>
+          <CheckToggle
+            value={d.offShoes}
+            onChange={(v) => setD({ offShoes: v }, "offShoes")}
+            label="Съезжали с тормозных башмаков"
+          />
+        </div>
+        <div className="check-row">
+          <span className="check-label">Брали локомотив на воздух</span>
+          <CheckToggle
+            value={d.onAir}
+            onChange={(v) => setD({ onAir: v }, "onAir")}
+            label="Брали локомотив на воздух"
+          />
+        </div>
       </div>
     </div>
   );

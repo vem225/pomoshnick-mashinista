@@ -1,5 +1,14 @@
 import { useMemo, useState } from "react";
-import { ACCENTS, FONT_FAMILIES, FONT_SIZES, type Appearance } from "../lib/settings";
+import {
+  ACCENTS,
+  DRIVER_ROLES,
+  FONT_FAMILIES,
+  FONT_SIZES,
+  loadDriverProfile,
+  saveDriverProfile,
+  type Appearance,
+  type DriverProfile,
+} from "../lib/settings";
 import { usedBytes } from "../lib/storage";
 import { formatDuration, loadTrips } from "../lib/trips";
 import {
@@ -70,6 +79,13 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
   const sameMonth = /^\d{4}-\d{2}/.test(from) && from.slice(0, 7) === to.slice(0, 7) && from <= to;
   const periodNorm = sameMonth ? normForMonth(earn, Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1) : earn.monthlyNorm;
   const normDiff = stats.minutes - periodNorm * 60;
+
+  const [profile, setProfile] = useState<DriverProfile>(() => loadDriverProfile());
+  const updateProfile = (patch: Partial<DriverProfile>) => {
+    const next = { ...profile, ...patch };
+    setProfile(next);
+    saveDriverProfile(next);
+  };
 
   const [crews, setCrews] = useState<Crew[]>(() => loadCrews());
   const [trackUpdates, setTrackUpdates] = useState(() => loadUpdatePrefs().tracking);
@@ -402,6 +418,79 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
             </span>
           </div>
         </div>
+      </div>
+
+      <div className="card form">
+        <h3>Машинист</h3>
+        <p className="hint">
+          Эти данные подставляются в разделе «Получение документов» и показываются там как справка.
+        </p>
+        <div className="setting">
+          <span className="setting-label">Должность</span>
+          <div className="segments" role="group" aria-label="Должность">
+            {DRIVER_ROLES.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                className={`segment ${profile.role === r.id ? "active" : ""}`}
+                aria-pressed={profile.role === r.id}
+                onClick={() => updateProfile({ role: r.id })}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid-2">
+          <label className="field">
+            <span className="field-label">Фамилия</span>
+            <input
+              value={profile.name}
+              onChange={(e) => updateProfile({ name: e.target.value })}
+              placeholder="Фамилия"
+              maxLength={60}
+              aria-label="Своя фамилия"
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Табельный №</span>
+            <input
+              value={profile.tab}
+              onChange={(e) => updateProfile({ tab: e.target.value })}
+              inputMode="numeric"
+              placeholder="№"
+              maxLength={20}
+              aria-label="Свой табельный номер"
+            />
+          </label>
+        </div>
+        <label className="field">
+          <span className="field-label">Депо приписки</span>
+          <input
+            value={profile.depot}
+            onChange={(e) => updateProfile({ depot: e.target.value })}
+            placeholder="Например, ТЧЭ-38 Рыбное"
+            maxLength={80}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Станция отправления</span>
+          <input
+            value={profile.station}
+            onChange={(e) => updateProfile({ station: e.target.value })}
+            placeholder="Например, Рыбное"
+            maxLength={80}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Номер удостоверения помощника машиниста</span>
+          <input
+            value={profile.licenseNumber}
+            onChange={(e) => updateProfile({ licenseNumber: e.target.value })}
+            placeholder="Например, 1234"
+            maxLength={40}
+          />
+        </label>
       </div>
 
       <div className="card form">
