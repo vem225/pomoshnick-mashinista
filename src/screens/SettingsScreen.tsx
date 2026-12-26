@@ -112,6 +112,8 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
   };
 
   const removeCrew = (id: string) => {
+    const crew = crews.find((c) => c.id === id);
+    if (!window.confirm(`Удалить бригаду «${crew?.name ?? ""}»?`)) return;
     updateCrews(crews.filter((c) => c.id !== id));
   };
 

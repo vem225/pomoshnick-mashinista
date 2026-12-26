@@ -904,7 +904,7 @@ function DocumentsTab({ trip, commit }: TabProps) {
   ];
   const myRole = DRIVER_ROLES.find((r) => r.id === profile.role)?.label ?? "";
   // Станция отправления берётся из «Поездной работы»: откуда отправляемся или станция отправления перегона.
-  const autoStation = (trip.work.departure || trip.work.stretchFrom).trim();
+  const autoStation = trip.work.departure.trim() || trip.work.stretchFrom.trim();
 
   return (
     <div className="stack">

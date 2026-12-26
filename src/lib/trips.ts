@@ -567,7 +567,8 @@ export function normalizeTrip(raw: unknown): Trip {
 
 export function loadTrips(): Trip[] {
   const trips = loadData<unknown>(KEY, []);
-  return Array.isArray(trips) ? trips.map(normalizeTrip) : [];
+  if (!Array.isArray(trips)) return [];
+  return trips.filter((t): t is Record<string, unknown> => Boolean(t) && typeof t === "object").map(normalizeTrip);
 }
 
 export function saveTrips(trips: Trip[]): boolean {

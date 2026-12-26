@@ -157,7 +157,7 @@ function TripReport({ trip }: { trip: Trip }) {
         <ReportRow label="Путь, на котором стоите" value={trip.documents.track || "—"} />
         <ReportRow
           label="Станция отправления"
-          value={trip.documents.station || (trip.work.departure || trip.work.stretchFrom).trim() || "—"}
+          value={trip.documents.station || trip.work.departure.trim() || trip.work.stretchFrom.trim() || "—"}
         />
         <ReportRow
           label="Номер удостоверения"

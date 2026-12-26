@@ -49,7 +49,10 @@ function readNorms(value: unknown): Record<string, number> {
 }
 
 export function loadEarnings(): EarningsSettings {
-  const raw = loadData<Partial<EarningsSettings> & { extendedLength?: unknown }>(KEY, {});
+  const stored = loadData<unknown>(KEY, {});
+  const raw = (stored && typeof stored === "object" ? stored : {}) as Partial<EarningsSettings> & {
+    extendedLength?: unknown;
+  };
   const pick = (k: keyof EarningsSettings) => nonNegative(raw[k], DEFAULT_EARNINGS[k] as number);
   return {
     hourlyRate: pick("hourlyRate"),

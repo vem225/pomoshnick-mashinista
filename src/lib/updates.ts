@@ -17,7 +17,8 @@ const KEY = "update-tracking";
 export type UpdatePrefs = { tracking: boolean };
 
 export function loadUpdatePrefs(): UpdatePrefs {
-  const raw = loadData<Partial<UpdatePrefs>>(KEY, {});
+  const stored = loadData<unknown>(KEY, {});
+  const raw = (stored && typeof stored === "object" ? stored : {}) as Partial<UpdatePrefs>;
   return { tracking: raw.tracking !== false };
 }
 

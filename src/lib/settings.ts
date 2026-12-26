@@ -56,7 +56,8 @@ export const DEFAULT_APPEARANCE: Appearance = {
 const KEY = "appearance";
 
 export function loadAppearance(): Appearance {
-  const raw = loadData<Partial<Appearance>>(KEY, {});
+  const stored = loadData<unknown>(KEY, {});
+  const raw = (stored && typeof stored === "object" ? stored : {}) as Partial<Appearance>;
   const theme: Theme = raw.theme === "light" || raw.theme === "dark" ? raw.theme : DEFAULT_APPEARANCE.theme;
   const accent = ACCENTS.some((a) => a.id === raw.accent) ? (raw.accent as AccentId) : DEFAULT_APPEARANCE.accent;
   const fontSize: FontSize =
@@ -91,7 +92,8 @@ export const DRIVER_ROLES: { id: DriverRole; label: string }[] = [
 const PROFILE_KEY = "driverProfile";
 
 export function loadDriverProfile(): DriverProfile {
-  const raw = loadData<Partial<DriverProfile>>(PROFILE_KEY, {});
+  const stored = loadData<unknown>(PROFILE_KEY, {});
+  const raw = (stored && typeof stored === "object" ? stored : {}) as Partial<DriverProfile>;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   return {
     role: raw.role === "tchmp" ? "tchmp" : "tchm",
@@ -110,7 +112,8 @@ export function saveDriverProfile(profile: DriverProfile): boolean {
 const ONBOARDING_KEY = "onboarding";
 
 export function loadOnboardingDone(): boolean {
-  const raw = loadData<{ done?: boolean }>(ONBOARDING_KEY, {});
+  const stored = loadData<unknown>(ONBOARDING_KEY, {});
+  const raw = (stored && typeof stored === "object" ? stored : {}) as { done?: boolean };
   if (raw.done === true) return true;
   // Если у пользователя уже есть данные (обновление со старой версии), экран не показываем.
   const hasProfile = loadData<Record<string, unknown> | null>(PROFILE_KEY, null) !== null;

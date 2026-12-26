@@ -62,7 +62,10 @@ function normalizeShift(raw: unknown, index: number): ManualShift {
 
 export function loadManualShifts(): ManualShift[] {
   const raw = loadData<unknown>(KEY, []);
-  return Array.isArray(raw) ? raw.map(normalizeShift) : [];
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((s): s is Record<string, unknown> => Boolean(s) && typeof s === "object")
+    .map(normalizeShift);
 }
 
 export function saveManualShifts(shifts: ManualShift[]): boolean {

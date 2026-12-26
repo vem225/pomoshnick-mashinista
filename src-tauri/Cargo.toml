@@ -1,6 +1,6 @@
 [package]
 name = "pomoshchnik-mashinista"
-version = "0.2.7"
+version = "0.2.8"
 description = "Помощник машиниста"
 edition = "2021"
 

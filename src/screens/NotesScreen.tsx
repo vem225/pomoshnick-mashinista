@@ -57,6 +57,7 @@ export default function NotesScreen() {
   };
 
   const remove = (note: Note) => {
+    if (!window.confirm(`Удалить заметку «${note.title}»? Это действие нельзя отменить.`)) return;
     if (editingId === note.id) resetForm();
     setNotes((prev) => prev.filter((n) => n.id !== note.id));
   };
