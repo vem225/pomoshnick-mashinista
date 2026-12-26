@@ -391,6 +391,14 @@ export default {
     if (url.pathname === "/oauth/refresh") return handleOAuthRefresh(request, env);
     if (url.pathname === "/update/latest") return handleLatest(request, env);
     if (url.pathname === "/update/download") return handleDownload(request, env);
+    // Публичная страница о приложении для посетителей и проверки Google.
+    if (url.pathname === "/" || url.pathname === "/index.html" || url.pathname === "/home") {
+      return assetFetch(request, env, "/landing.html");
+    }
+    // Само приложение в браузере: /app
+    if (url.pathname === "/app" || url.pathname === "/app/") {
+      return assetFetch(request, env, "/index.html");
+    }
     return env.ASSETS.fetch(request);
   },
 };

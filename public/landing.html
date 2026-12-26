@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Помощник машиниста — приложение для машинистов локомотива</title>
+<meta name="description" content="Помощник машиниста — бесплатное приложение для машинистов локомотивов: учёт поездок, календарь смен, расчёт заработка и личные заметки. Работает без интернета, копия данных по желанию сохраняется на Google Диске.">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; background: #12161c; color: #e8ebf0; }
+  a { color: #f08074; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 0 20px; }
+  header { padding: 20px 0; border-bottom: 1px solid #242b35; }
+  header .wrap { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  header img { width: 48px; height: 48px; border-radius: 12px; }
+  header .name { font-size: 22px; font-weight: 700; margin: 0; }
+  header nav { margin-left: auto; display: flex; gap: 18px; flex-wrap: wrap; }
+  header nav a { color: #c8ced8; text-decoration: none; font-size: 15px; }
+  header nav a:hover { color: #fff; }
+  main { padding: 40px 0 20px; }
+  h1 { font-size: 34px; line-height: 1.2; margin: 0 0 12px; }
+  h2 { font-size: 23px; margin: 40px 0 12px; }
+  h3 { font-size: 18px; margin: 22px 0 6px; }
+  p, li { color: #c8ced8; }
+  .lead { font-size: 19px; color: #e8ebf0; max-width: 760px; }
+  .hero { display: flex; gap: 28px; align-items: center; flex-wrap: wrap; }
+  .hero-text { flex: 1 1 420px; }
+  .hero img { width: 148px; height: 148px; border-radius: 28px; box-shadow: 0 12px 32px rgba(0,0,0,.45); }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 24px; }
+  .btn { display: inline-block; padding: 13px 22px; border-radius: 12px; font-weight: 600; text-decoration: none; font-size: 16px; }
+  .btn-primary { background: #e5675c; color: #fff; }
+  .btn-secondary { background: #232b36; color: #e8ebf0; border: 1px solid #34404e; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 18px; }
+  .card { background: #1a2029; border: 1px solid #262f3b; border-radius: 14px; padding: 18px; }
+  .card h3 { margin-top: 0; color: #fff; }
+  .card p { margin: 0; font-size: 15px; }
+  .note { background: #1a2029; border: 1px solid #262f3b; border-radius: 14px; padding: 16px 18px; margin-top: 18px; }
+  ul { padding-left: 22px; }
+  footer { margin-top: 48px; padding: 24px 0 40px; border-top: 1px solid #242b35; font-size: 14px; color: #8f98a6; }
+  footer .wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  footer a { color: #c8ced8; }
+  .muted { color: #8f98a6; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <img src="/logo-120.png" alt="Логотип приложения «Помощник машиниста»" width="48" height="48">
+    <p class="name">Помощник машиниста</p>
+    <nav aria-label="Разделы">
+      <a href="#about">О приложении</a>
+      <a href="#features">Возможности</a>
+      <a href="#cloud">Google Диск</a>
+      <a href="/app">Открыть приложение</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="hero-text">
+      <h1>Помощник машиниста</h1>
+      <p class="lead">«Помощник машиниста» — бесплатное приложение для машинистов и помощников машинистов локомотива. Оно помогает вести учёт поездок, календарь смен, расчёт заработка и личные заметки, а также хранит справочник по тормозам, сигналам и правилам технической эксплуатации.</p>
+      <p class="lead">Приложение работает без интернета. Все рабочие данные хранятся только на вашем устройстве. По желанию вы можете включить резервную копию в скрытую папку приложения на своём Google Диске.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/update/download">Скачать APK для Android</a>
+        <a class="btn btn-secondary" href="/app">Открыть в браузере</a>
+      </div>
+      <p class="muted" style="margin-top:12px">Версия для Android — бета. Приложение бесплатное, без рекламы и аналитики. Исходный код открыт на GitHub: <a href="https://github.com/vem225/pomoshnick-mashinista">vem225/pomoshnick-mashinista</a>.</p>
+    </div>
+    <img src="/logo-120.png" alt="Значок приложения «Помощник машиниста»" width="148" height="148">
+  </section>
+
+  <section id="about">
+    <h2>О приложении и его назначении</h2>
+    <p>Приложение «Помощник машиниста» создано для локомотивных бригад. Оно заменяет бумажные записи и калькулятор: помогает записывать поездки по этапам, планировать смены по дате явки, считать заработок по сменам и часам и вести заметки. Приложение не является официальным продуктом ОАО «РЖД» или иного перевозчика. Расчёты носят справочный характер, а официальные документы и распоряжения работодателя имеют приоритет.</p>
+    <p>Приложение не использует сервисы Google для создания, обработки или распространения изображений и иного содержимого. Оно не создаёт и не распространяет сгенерированные ИИ изображения, в том числе материалы сексуального характера без согласия человека (AI NCII), и не используется для таких целей.</p>
+  </section>
+
+  <section id="features">
+    <h2>Возможности</h2>
+    <div class="cards">
+      <div class="card">
+        <h3>Поездки</h3>
+        <p>Запись поездки по вкладкам: начало, приёмка, экипажная часть, пескоподача, документы, поездная работа, сдача. История поездок, отмена и повтор изменений, отчёт.</p>
+      </div>
+      <div class="card">
+        <h3>Календарь смен</h3>
+        <p>Смены по дате явки, маршрут, время «явка-сдача», ручные смены в кратком режиме и подробная расшифровка дохода.</p>
+      </div>
+      <div class="card">
+        <h3>Заработок</h3>
+        <p>Ставка, ночные, вредность, удлинённый участок, тяжеловесный и длинносоставный поезд. Норма часов на месяц и отклонение от нормы.</p>
+      </div>
+      <div class="card">
+        <h3>Заметки и справочник</h3>
+        <p>Личные записи и инфобаза по РЖД: тормоза, зимние пробы, сигналы, ПТЭ, локомотив. Всё хранится на устройстве.</p>
+      </div>
+      <div class="card">
+        <h3>Оформление</h3>
+        <p>Тёмная и светлая темы, акцентные цвета, размер шрифта, выбор шрифта.</p>
+      </div>
+      <div class="card">
+        <h3>Без интернета</h3>
+        <p>Работает офлайн. Сеть нужна только для резервной копии на Google Диске и проверки обновлений.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="cloud">
+    <h2>Резервная копия на Google Диске</h2>
+    <p>По желанию пользователь может войти через Google в настройках приложения. После входа копия данных приложения сохраняется в скрытую папку приложения на Google Диске (область доступа <code>drive.appdata</code>). Приложение видит только эту папку и не имеет доступа к другим файлам на Диске.</p>
+    <p>Данные из Google Диска используются только для резервного копирования и восстановления данных приложения. Приложение получает адрес электронной почты и имя аккаунта Google, чтобы показать, какой аккаунт подключён. Подробнее — в <a href="/privacy">Политике конфиденциальности</a>.</p>
+  </section>
+
+  <section>
+    <h2>Установка</h2>
+    <ul>
+      <li><strong>Android.</strong> Нажмите «Скачать APK для Android» выше или откройте <a href="/update/download">прямую ссылку на последний APK</a>. Разрешите установку из неизвестных источников, если Android попросит.</li>
+      <li><strong>Браузер.</strong> Откройте <a href="/app">приложение в браузере</a> — оно работает на телефоне и компьютере.</li>
+    </ul>
+    <p class="muted">Обновления приложение проверяет само и показывает уведомление о новой версии.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© 2026 «Помощник машиниста». Лицензия MIT.</span>
+    <span>
+      <a href="/privacy">Политика конфиденциальности</a> ·
+      <a href="/terms">Условия использования</a> ·
+      <a href="https://github.com/vem225/pomoshnick-mashinista/issues">Связаться с разработчиком</a>
+    </span>
+  </div>
+</footer>
+</body>
+</html>
