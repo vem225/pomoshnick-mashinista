@@ -1,6 +1,6 @@
 import { loadData, saveData } from "./storage";
-import { dwellMinutes, pairDuration, splitReportAt, workedMinutes, type Trip } from "./trips";
-import type { ManualShift, PassengerLeg } from "./manualShifts";
+import { pairDuration, splitReportAt, workedMinutes, type Trip } from "./trips";
+import type { ManualShift } from "./manualShifts";
 
 /** Настройки заработка: ставка, надбавки, пороги и нормы часов. */
 export type EarningsSettings = {
@@ -268,37 +268,109 @@ function buildEarnings(
   return parts.length > 0 ? { totals: total, parts } : null;
 }
 
-/** Разбить смену на части: поездные часы (до 12 ч) и следование пассажиром. */
-function addShiftIntervals(
+type Interval = { start: Date; end: Date };
+
+/** Следование пассажиром: отрезок времени (если есть дата) или просто минуты. */
+type Leg = { interval: Interval | null; minutes: number; date: string };
+
+function makeLeg(baseDate: string, departTime: string, arriveTime: string): Leg {
+  const minutes = pairDuration(departTime, arriveTime) ?? 0;
+  const date = baseDate || todayKey();
+  if (minutes <= 0) return { interval: null, minutes: 0, date };
+  const depart = makeDate(date, departTime);
+  if (!depart) return { interval: null, minutes, date };
+  return { interval: { start: depart, end: new Date(depart.getTime() + minutes * 60000) }, minutes, date };
+}
+
+function mergeIntervals(list: Interval[]): Interval[] {
+  const sorted = [...list].sort((a, b) => a.start.getTime() - b.start.getTime());
+  const out: Interval[] = [];
+  for (const iv of sorted) {
+    const last = out[out.length - 1];
+    if (last && iv.start.getTime() <= last.end.getTime()) {
+      if (iv.end.getTime() > last.end.getTime()) last.end = iv.end;
+      continue;
+    }
+    out.push({ start: iv.start, end: iv.end });
+  }
+  return out;
+}
+
+/**
+ * Разбить смену на поездные и пассажирские часы.
+ * Часы следования пассажиром внутри смены входят в смену один раз (становятся пассажирскими),
+ * а время следования после сдачи добавляется к смене. Поездные часы — первые 12 ч.
+ */
+function addShiftWithLegs(
   map: Map<string, DaySlice>,
   start: Date | null,
   fallbackDate: string,
   workedMinutesTotal: number,
+  legs: Leg[],
   passengerOnly: boolean,
 ): void {
-  if (workedMinutesTotal <= 0) return;
-  const trainMinutes = passengerOnly ? 0 : Math.min(workedMinutesTotal, MAX_TRAIN_HOURS * 60);
-  if (start) {
-    const trainEnd = new Date(start.getTime() + trainMinutes * 60000);
-    const end = new Date(start.getTime() + workedMinutesTotal * 60000);
-    addInterval(map, start, trainEnd, true);
-    addInterval(map, trainEnd, end, false);
-  } else {
-    addMinutesOnDate(map, fallbackDate, workedMinutesTotal, trainMinutes);
+  const intervals: Interval[] = [];
+  for (const leg of legs) {
+    if (leg.minutes <= 0) continue;
+    if (leg.interval) intervals.push(leg.interval);
+    else addMinutesOnDate(map, leg.date || fallbackDate, leg.minutes, 0);
   }
-}
 
-function addPassengerLeg(
-  map: Map<string, DaySlice>,
-  baseDate: string,
-  departTime: string,
-  arriveTime: string,
-): void {
-  const minutes = pairDuration(departTime, arriveTime) ?? 0;
-  if (minutes <= 0) return;
-  const depart = makeDate(baseDate, departTime);
-  if (depart) addInterval(map, depart, new Date(depart.getTime() + minutes * 60000), false);
-  else addMinutesOnDate(map, baseDate, minutes, 0);
+  if (workedMinutesTotal <= 0) {
+    for (const iv of intervals) addInterval(map, iv.start, iv.end, false);
+    return;
+  }
+
+  if (!start) {
+    const trainMinutes = passengerOnly ? 0 : Math.min(workedMinutesTotal, MAX_TRAIN_HOURS * 60);
+    addMinutesOnDate(map, fallbackDate, workedMinutesTotal, trainMinutes);
+    for (const iv of intervals) addInterval(map, iv.start, iv.end, false);
+    return;
+  }
+
+  const ws = start.getTime();
+  const we = ws + workedMinutesTotal * 60000;
+  const inside: Interval[] = [];
+  for (const iv of intervals) {
+    const s = iv.start.getTime();
+    const e = iv.end.getTime();
+    if (s < we && e > ws) {
+      inside.push({ start: new Date(Math.max(s, ws)), end: new Date(Math.min(e, we)) });
+    }
+    // Часть следования вне смены добавляется как пассажирские часы.
+    if (s < ws) addInterval(map, iv.start, new Date(Math.min(e, ws)), false);
+    if (e > we) addInterval(map, new Date(Math.max(s, we)), iv.end, false);
+  }
+
+  if (passengerOnly) {
+    addInterval(map, new Date(ws), new Date(we), false);
+    return;
+  }
+
+  const merged = mergeIntervals(inside);
+  const pieces: { start: Date; end: Date; train: boolean }[] = [];
+  let cursor = ws;
+  for (const iv of merged) {
+    const s = iv.start.getTime();
+    if (s > cursor) pieces.push({ start: new Date(cursor), end: new Date(s), train: true });
+    pieces.push({ start: iv.start, end: iv.end, train: false });
+    cursor = Math.max(cursor, iv.end.getTime());
+  }
+  if (cursor < we) pieces.push({ start: new Date(cursor), end: new Date(we), train: true });
+
+  // Поездная работа — не больше 12 ч; остаток поездных часов становится пассажирским.
+  let trainLeftMs = MAX_TRAIN_HOURS * 60 * 60000;
+  for (const p of pieces) {
+    if (!p.train) {
+      addInterval(map, p.start, p.end, false);
+      continue;
+    }
+    const dur = p.end.getTime() - p.start.getTime();
+    const trainMs = Math.min(dur, trainLeftMs);
+    trainLeftMs -= trainMs;
+    if (trainMs > 0) addInterval(map, p.start, new Date(p.start.getTime() + trainMs), true);
+    if (dur > trainMs) addInterval(map, new Date(p.start.getTime() + trainMs), p.end, false);
+  }
 }
 
 function computeTripEarnings(
@@ -308,7 +380,7 @@ function computeTripEarnings(
   const worked = workedMinutes(trip);
   const workedMin = worked !== null && worked > 0 ? worked : 0;
   const p = trip.surrender.passenger;
-  const legMin = dwellMinutes(p.departTime, p.arriveTime) ?? 0;
+  const legMin = pairDuration(p.departTime, p.arriveTime) ?? 0;
   if (workedMin === 0 && legMin <= 0) return null;
 
   const report = splitReportAt(trip.start.reportAt);
@@ -318,8 +390,8 @@ function computeTripEarnings(
   const fallbackDate = report.date || handover.date || todayKey();
 
   const map = new Map<string, DaySlice>();
-  addShiftIntervals(map, start, fallbackDate, workedMin, trip.surrender.passengerOnly === true);
-  if (legMin > 0) addPassengerLeg(map, handover.date || fallbackDate, p.departTime, p.arriveTime);
+  const legs: Leg[] = [makeLeg(handover.date || fallbackDate, p.departTime, p.arriveTime)];
+  addShiftWithLegs(map, start, fallbackDate, workedMin, legs, trip.surrender.passengerOnly === true);
 
   const weight = parseNum(trip.work.trainWeight);
   const length = parseNum(trip.work.trainLength);
@@ -341,26 +413,24 @@ export function tripEarningsParts(trip: Trip, settings: EarningsSettings): Earni
   return computeTripEarnings(trip, settings)?.parts ?? null;
 }
 
-/** Минуты следования пассажиром по одному направлению (туда или обратно). */
-function legMinutes(leg: PassengerLeg): number {
-  return pairDuration(leg.departTime, leg.arriveTime) ?? 0;
-}
-
 function computeManualShiftEarnings(
   shift: ManualShift,
   settings: EarningsSettings,
 ): { totals: TripEarnings; parts: EarningsPart[] } | null {
   const worked = pairDuration(shift.reportTime, shift.handoverTime);
   const workedMin = worked !== null && worked > 0 ? worked : 0;
-  const legTotal = legMinutes(shift.passengerTo) + legMinutes(shift.passengerBack);
-  if (workedMin === 0 && legTotal <= 0) return null;
+  const legTo = pairDuration(shift.passengerTo.departTime, shift.passengerTo.arriveTime) ?? 0;
+  const legBack = pairDuration(shift.passengerBack.departTime, shift.passengerBack.arriveTime) ?? 0;
+  if (workedMin === 0 && legTo <= 0 && legBack <= 0) return null;
 
   const map = new Map<string, DaySlice>();
   const fallbackDate = shift.date || todayKey();
   const start = makeDate(shift.date, shift.reportTime);
-  addShiftIntervals(map, start, fallbackDate, workedMin, shift.passengerOnly === true);
-  addPassengerLeg(map, fallbackDate, shift.passengerTo.departTime, shift.passengerTo.arriveTime);
-  addPassengerLeg(map, fallbackDate, shift.passengerBack.departTime, shift.passengerBack.arriveTime);
+  const legs: Leg[] = [
+    makeLeg(fallbackDate, shift.passengerTo.departTime, shift.passengerTo.arriveTime),
+    makeLeg(fallbackDate, shift.passengerBack.departTime, shift.passengerBack.arriveTime),
+  ];
+  addShiftWithLegs(map, start, fallbackDate, workedMin, legs, shift.passengerOnly === true);
 
   const weight = parseNum(shift.trainWeight);
   const length = parseNum(shift.trainLength);
