@@ -1,14 +1,20 @@
 import { useMemo, useState } from "react";
+import { BackIcon } from "../components/icons";
 import { formatDuration, loadTrips } from "../lib/trips";
 import {
   formatMoney,
   loadEarnings,
+  monthKey,
   monthRange,
   normForMonth,
   periodStats,
   type EarningsSettings,
 } from "../lib/earnings";
 import { loadManualShifts } from "../lib/manualShifts";
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 export default function StatsScreen() {
   const trips = useMemo(() => loadTrips(), []);
@@ -24,6 +30,27 @@ export default function StatsScreen() {
   const normDiff = stats.minutes - periodNorm * 60;
   const avgMinutes = stats.shifts > 0 ? stats.minutes / stats.shifts : 0;
   const avgTotal = stats.shifts > 0 ? stats.total / stats.shifts : 0;
+
+  // Статистика как в календаре — за выбранный месяц.
+  const [cursor, setCursor] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const monthTitle = capitalize(cursor.toLocaleDateString("ru-RU", { month: "long", year: "numeric" }));
+  const calStats = useMemo(() => {
+    const range = monthRange(year, month);
+    return periodStats(trips, earn, range.from, range.to, manualShifts);
+  }, [trips, earn, year, month, manualShifts]);
+  const calAdvance = useMemo(() => {
+    const range = monthRange(year, month);
+    return periodStats(trips, earn, range.from, `${monthKey(year, month)}-14`, manualShifts);
+  }, [trips, earn, year, month, manualShifts]);
+  const calSalary = useMemo(() => {
+    const range = monthRange(year, month);
+    return periodStats(trips, earn, `${monthKey(year, month)}-15`, range.to, manualShifts);
+  }, [trips, earn, year, month, manualShifts]);
+  const calNorm = normForMonth(earn, year, month);
+  const calDiff = calStats.minutes - calNorm * 60;
+  const moveMonth = (delta: number) => setCursor((c) => new Date(c.getFullYear(), c.getMonth() + delta, 1));
 
   return (
     <section className="stack">
@@ -82,7 +109,7 @@ export default function StatsScreen() {
             <span>{stats.trips}</span>
           </div>
           <div className="row">
-            <span className="muted">Ручных смен</span>
+            <span className="muted">«Ручных» смен</span>
             <span>{stats.manualShifts}</span>
           </div>
           <div className="row">
@@ -107,6 +134,14 @@ export default function StatsScreen() {
             <span className="muted">Средняя смена</span>
             <span>{stats.shifts > 0 ? formatDuration(Math.round(avgMinutes)) : "—"}</span>
           </div>
+          <div className="row">
+            <span className="muted">Самая длинная смена</span>
+            <span>{stats.shifts > 0 ? formatDuration(Math.round(stats.longestMinutes)) : "—"}</span>
+          </div>
+          <div className="row">
+            <span className="muted">Доля поездной работы</span>
+            <span>{stats.minutes > 0 ? `${Math.round((stats.trainMinutes / stats.minutes) * 100)}%` : "—"}</span>
+          </div>
           {sameMonth && (
             <>
               <div className="row">
@@ -122,6 +157,61 @@ export default function StatsScreen() {
               </div>
             </>
           )}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="cal-head">
+          <button type="button" className="btn icon" onClick={() => moveMonth(-1)} aria-label="Предыдущий месяц">
+            <BackIcon size={20} />
+          </button>
+          <h3 className="cal-title">{monthTitle}</h3>
+          <button
+            type="button"
+            className="btn icon flip-x"
+            onClick={() => moveMonth(1)}
+            aria-label="Следующий месяц"
+          >
+            <BackIcon size={20} />
+          </button>
+        </div>
+        <p className="hint">Статистика как в календаре.</p>
+        <div className="earn-rows">
+          <div className="row">
+            <span className="muted">Отработано за месяц</span>
+            <span>
+              <strong>{formatDuration(Math.round(calStats.minutes))}</strong>
+            </span>
+          </div>
+          <div className="row">
+            <span className="muted">Норма часов за месяц</span>
+            <span>{calNorm} ч</span>
+          </div>
+          <div className="row">
+            <span className="muted">Отклонение от нормы</span>
+            <span>
+              {calDiff >= 0 ? "+" : "−"}
+              {formatDuration(Math.round(Math.abs(calDiff)))}
+            </span>
+          </div>
+          <div className="row">
+            <span className="muted">Заработано за месяц</span>
+            <span>
+              <strong>{formatMoney(calStats.total)}</strong>
+            </span>
+          </div>
+          <div className="row">
+            <span className="muted">Аванс (1–14 число)</span>
+            <span>{formatMoney(calAdvance.total)}</span>
+          </div>
+          <div className="row">
+            <span className="muted">Зарплата (с 15 числа)</span>
+            <span>{formatMoney(calSalary.total)}</span>
+          </div>
+          <div className="row">
+            <span className="muted">Смен</span>
+            <span>{calStats.shifts}</span>
+          </div>
         </div>
       </div>
 
