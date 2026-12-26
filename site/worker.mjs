@@ -50,15 +50,20 @@ function redirect(location) {
   });
 }
 
-function htmlPage(title, text, status = 200) {
+function htmlPage(title, text, status = 200, backPath = "") {
+  const backScript = backPath
+    ? `setTimeout(function(){location.replace(${JSON.stringify(backPath)})},900)`
+    : `setTimeout(function(){try{window.close()}catch(e){}},1200)`;
   const html =
     `<!doctype html><html lang="ru"><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<title>Помощник машиниста</title>` +
     `<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#12161c;color:#f2f4f8;font-family:system-ui,sans-serif;padding:24px;box-sizing:border-box">` +
     `<div style="max-width:420px;text-align:center"><h2 style="margin:0 0 12px">${title}</h2>` +
-    `<p style="margin:0;line-height:1.5;color:#c9d1dc">${text}</p></div>` +
-    `<script>setTimeout(function(){try{window.close()}catch(e){}},1200)</script></body></html>`;
+    `<p style="margin:0;line-height:1.5;color:#c9d1dc">${text}</p>` +
+    (backPath ? `<p style="margin:16px 0 0"><a href="${backPath}" style="color:#8ab4f8">Вернуться в приложение</a></p>` : "") +
+    `</div>` +
+    `<script>${backScript}</script></body></html>`;
   return new Response(html, {
     status,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
@@ -90,7 +95,16 @@ async function oauthStore(env, device, value) {
 
 async function oauthLoad(env, device) {
   if (!env.FILES) return null;
-  const raw = await env.FILES.get(oauthKey(device));
+  const obj = await env.FILES.get(oauthKey(device));
+  if (!obj) return null;
+  let raw = "";
+  try {
+    if (typeof obj === "string") raw = obj;
+    else if (typeof obj.text === "function") raw = await obj.text();
+    else if (typeof obj.body !== "undefined") raw = await new Response(obj.body).text();
+  } catch {
+    return null;
+  }
   if (!raw) return null;
   try {
     return JSON.parse(raw);
@@ -159,17 +173,18 @@ async function handleOAuthCallback(request, env) {
   const code = url.searchParams.get("code") || "";
   const error = url.searchParams.get("error") || "";
   if (!deviceOk(device)) return htmlPage("Ссылка не подходит", "Откройте вход заново из приложения.", 400);
+  const backPath = device.startsWith("web") ? "/app" : "";
   if (error) {
     await oauthStore(env, device, { error: "Вход через Google отменён." }).catch(() => {});
-    return htmlPage("Вход не выполнен", "Вход отменён. Вернитесь в приложение и попробуйте снова.");
+    return htmlPage("Вход не выполнен", "Вход отменён. Вернитесь в приложение и попробуйте снова.", 200, backPath);
   }
   if (!code) {
     await oauthStore(env, device, { error: "Google не передал код входа." }).catch(() => {});
-    return htmlPage("Вход не выполнен", "Вернитесь в приложение и попробуйте снова.", 400);
+    return htmlPage("Вход не выполнен", "Вернитесь в приложение и попробуйте снова.", 400, backPath);
   }
   if (!googleConfigured(env)) {
     await oauthStore(env, device, { error: "Вход через Google не настроен на сайте." }).catch(() => {});
-    return htmlPage("Вход не выполнен", "Вход пока не настроен. Вернитесь в приложение.", 503);
+    return htmlPage("Вход не выполнен", "Вход пока не настроен. Вернитесь в приложение.", 503, backPath);
   }
   try {
     const body = new URLSearchParams({
@@ -193,7 +208,7 @@ async function handleOAuthCallback(request, env) {
     if (!res.ok || !data.refresh_token) {
       const reason = res.ok ? "Google не выдал долгий доступ." : `Google ответил ошибкой (${res.status}).`;
       await oauthStore(env, device, { error: reason }).catch(() => {});
-      return htmlPage("Вход не выполнен", "Вернитесь в приложение и попробуйте снова.", 400);
+      return htmlPage("Вход не выполнен", "Вернитесь в приложение и попробуйте снова.", 400, backPath);
     }
     const info = decodeJwt(data.id_token) || {};
     const account = {
@@ -201,10 +216,15 @@ async function handleOAuthCallback(request, env) {
       name: typeof info.name === "string" ? info.name : "",
     };
     await oauthStore(env, device, { refreshToken: data.refresh_token, account });
-    return htmlPage("Вход выполнен", "Можно закрыть эту вкладку и вернуться в приложение.");
+    return htmlPage(
+      "Вход выполнен",
+      backPath ? "Возвращаюсь в приложение…" : "Можно закрыть эту вкладку и вернуться в приложение.",
+      200,
+      backPath
+    );
   } catch {
     await oauthStore(env, device, { error: "Не удалось связаться с Google. Попробуйте снова." }).catch(() => {});
-    return htmlPage("Вход не выполнен", "Нет связи с Google. Вернитесь в приложение и попробуйте снова.", 502);
+    return htmlPage("Вход не выполнен", "Нет связи с Google. Вернитесь в приложение и попробуйте снова.", 502, backPath);
   }
 }
 

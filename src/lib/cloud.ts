@@ -307,6 +307,7 @@ type PollData = {
 type PendingSignIn = { device: string; at: number };
 
 const signInEvents: string[] = [];
+let lastResumeDevice = "";
 
 function logSignIn(text: string): void {
   try {
@@ -430,7 +431,10 @@ export async function resumePendingSignIn(): Promise<Account | null> {
     await clearPendingSignIn();
     return null;
   }
-  logSignIn("Проверяю незавершённый вход");
+  if (lastResumeDevice !== pending.device) {
+    lastResumeDevice = pending.device;
+    logSignIn("Проверяю незавершённый вход");
+  }
   const data = await pollSignIn(pending.device);
   if (!data) {
     logSignIn("Нет связи с сайтом входа");
@@ -452,27 +456,25 @@ export async function signInWithGoogle(): Promise<Account> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     throw new Error("Нет интернета. Подключитесь к сети и попробуйте снова.");
   }
-  const device = randomDeviceId();
+  const tauri = isTauri();
+  // В браузере номер попытки начинается с «web»: сайт после входа сам вернёт на страницу приложения.
+  const device = (tauri ? "" : "web") + randomDeviceId();
   await setPendingSignIn(device);
   logSignIn("Начинаю вход через Google");
   const startUrl = `${SITE_URL}/oauth/start?device=${device}`;
-  let popup: Window | null = null;
-  if (isTauri()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("open_external_url", { url: startUrl });
-      logSignIn("Открыл страницу Google в браузере");
-    } catch (e) {
-      logSignIn("Не удалось открыть браузер");
-      await clearPendingSignIn();
-      throw e;
-    }
-  } else {
-    popup = window.open(startUrl, "pm-google-signin", "width=520,height=700");
-    if (!popup) {
-      await clearPendingSignIn();
-      throw new Error("Окно входа не открылось. Разрешите всплывающие окна и попробуйте снова.");
-    }
+  if (!tauri) {
+    // В браузере открываем вход в этой же вкладке: после ответа сайт вернёт в приложение.
+    window.location.assign(startUrl);
+    return await new Promise<Account>(() => {});
+  }
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_external_url", { url: startUrl });
+    logSignIn("Открыл страницу Google в браузере");
+  } catch (e) {
+    logSignIn("Не удалось открыть браузер");
+    await clearPendingSignIn();
+    throw e;
   }
   const deadline = Date.now() + 5 * 60 * 1000;
   while (Date.now() < deadline) {
@@ -482,37 +484,17 @@ export async function signInWithGoogle(): Promise<Account> {
       // Вход уже завершён при возврате в приложение (например, после перезапуска страницы).
       if (isSignedIn()) {
         const acc = getAccount();
-        if (acc) {
-          try {
-            if (popup && !popup.closed) popup.close();
-          } catch {
-            // ignore
-          }
-          return acc;
-        }
+        if (acc) return acc;
       }
       logSignIn("Попытка входа прервана");
       throw new Error("Вход через Google не выполнен. Попробуйте ещё раз.");
     }
     const data = await pollSignIn(device);
-    if (!data || data.status === "pending") {
-      if (popup && popup.closed) {
-        logSignIn("Окно входа закрыто");
-        await clearPendingSignIn();
-        throw new Error("Вход отменён: окно закрыто.");
-      }
-      continue;
-    }
+    if (!data || data.status === "pending") continue;
     await clearPendingSignIn();
     if (data.status === "ok" && typeof data.refreshToken === "string" && data.refreshToken) {
       logSignIn("Сайт подтвердил вход");
-      const account = storeSession(data);
-      try {
-        if (popup && !popup.closed) popup.close();
-      } catch {
-        // ignore
-      }
-      return account;
+      return storeSession(data);
     }
     logSignIn(`Вход не удался: ${data.message || data.status || "нет ответа"}`);
     throw new Error(data.message || "Вход через Google не выполнен.");
