@@ -119,107 +119,260 @@ export type TripEarnings = {
   total: number;
 };
 
-/** Заработок за одну поездку (смену). null — если не заполнено время работы. */
-export function tripEarnings(trip: Trip, settings: EarningsSettings): TripEarnings | null {
-  const minutes = workedMinutes(trip);
-  if (minutes === null || minutes <= 0) return null;
-  const rate = settings.hourlyRate;
-  const trainMinutes = Math.min(minutes, MAX_TRAIN_HOURS * 60);
-  // Время смены сверх 12 ч плюс отдельно указанное следование пассажиром.
-  const passengerLeg = dwellMinutes(trip.surrender.passenger.departTime, trip.surrender.passenger.arriveTime) ?? 0;
-  const passengerMinutes = minutes - trainMinutes + passengerLeg;
-  const totalMinutes = trainMinutes + passengerMinutes;
-  const trainHours = trainMinutes / 60;
-  const passengerHours = passengerMinutes / 60;
+/** Часть заработка за один календарный день. Нужна, чтобы ночная смена делилась между месяцами. */
+export type EarningsPart = {
+  date: string; // YYYY-MM-DD
+  minutes: number;
+  trainMinutes: number;
+  passengerMinutes: number;
+  nightMinutes: number;
+  base: number;
+  night: number;
+  singleLocoPay: number;
+  hazard: number;
+  extendedPay: number;
+  heavyPay: number;
+  total: number;
+};
 
-  // Ночные часы: интервал от явки до сдачи. Если даты сдачи нет — от явки плюс отработанные минуты.
-  const start = new Date(trip.start.reportAt);
-  let nightMin = 0;
-  if (!Number.isNaN(start.getTime())) {
-    const endRaw = new Date(trip.surrender.handoverAt);
-    let end =
-      Number.isNaN(endRaw.getTime()) || endRaw.getTime() <= start.getTime()
-        ? new Date(start.getTime() + minutes * 60000)
-        : endRaw;
-    // Учитываем только фактически отработанное время смены.
-    if (end.getTime() - start.getTime() > minutes * 60000) end = new Date(start.getTime() + minutes * 60000);
-    nightMin = Math.min(nightMinutes(start, end), trainMinutes);
-  }
+type DaySlice = {
+  minutes: number;
+  trainMinutes: number;
+  passengerMinutes: number;
+  nightMinutes: number;
+};
 
-  const weight = parseNum(trip.work.trainWeight);
-  const length = parseNum(trip.work.trainLength);
-  const singleLoco = weight === 0 && length === 0;
-  const heavy = (weight > 0 && weight >= settings.heavyWeight) || (length > 0 && length >= settings.longLength);
-  const extended = trip.work.extendedSection;
+type PayFlags = { singleLoco: boolean; heavy: boolean; extended: boolean };
 
-  const base = rate * (trainHours + passengerHours);
-  const night = rate * (settings.nightPercent / 100) * (nightMin / 60);
-  const singleLocoPay = singleLoco ? rate * (settings.singleLocoPercent / 100) * trainHours : 0;
-  const hazard = rate * (settings.hazardPercent / 100) * trainHours;
-  const extendedPay = extended ? rate * (settings.extendedPercent / 100) * trainHours : 0;
-  const heavyPay = heavy ? rate * (settings.heavyPercent / 100) * trainHours : 0;
-
-  return {
-    minutes: totalMinutes,
-    trainMinutes,
-    passengerMinutes,
-    nightMinutes: nightMin,
-    singleLoco,
-    heavy,
-    extended,
-    base,
-    night,
-    singleLocoPay,
-    hazard,
-    extendedPay,
-    heavyPay,
-    total: base + night + singleLocoPay + hazard + extendedPay + heavyPay,
-  };
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
 }
 
-/** Минуты следования пассажиром по одному напрaвлению (туда или обратно). */
-function legMinutes(leg: PassengerLeg): number {
-  return pairDuration(leg.departTime, leg.arriveTime) ?? 0;
+function localDateKey(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
-/** Заработок за ручную смену из календаря. Та же логика: свыше 12 ч смены — следование пассажиром. */
-export function manualShiftEarnings(shift: ManualShift, settings: EarningsSettings): TripEarnings | null {
-  const worked = pairDuration(shift.reportTime, shift.handoverTime);
-  if (worked === null || worked <= 0) return null;
-  const rate = settings.hourlyRate;
-  const trainMinutes = Math.min(worked, MAX_TRAIN_HOURS * 60);
-  const passengerLeg = legMinutes(shift.passengerTo) + legMinutes(shift.passengerBack);
-  const passengerMinutes = worked - trainMinutes + passengerLeg;
-  const totalMinutes = trainMinutes + passengerMinutes;
-  const trainHours = trainMinutes / 60;
-  const passengerHours = passengerMinutes / 60;
+function todayKey(): string {
+  return localDateKey(new Date());
+}
 
-  let nightMin = 0;
-  const start = new Date(`${shift.date}T${shift.reportTime}:00`);
-  if (!Number.isNaN(start.getTime())) {
-    const end = new Date(start.getTime() + worked * 60000);
-    nightMin = Math.min(nightMinutes(start, end), trainMinutes);
+/** Дата и время из «YYYY-MM-DD» и «HH:MM» в местном времени. */
+function makeDate(date: string, time: string): Date | null {
+  if (!date || !time) return null;
+  const d = new Date(`${date}T${time}:00`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function emptySlice(): DaySlice {
+  return { minutes: 0, trainMinutes: 0, passengerMinutes: 0, nightMinutes: 0 };
+}
+
+/** Добавить отрезок смены в разбивку по календарным дням. */
+function addInterval(map: Map<string, DaySlice>, start: Date, end: Date, train: boolean): void {
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;
+  let cursor = start.getTime();
+  const endMs = end.getTime();
+  while (cursor < endMs) {
+    const d = new Date(cursor);
+    const nextDay = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    const segEnd = Math.min(endMs, nextDay);
+    const key = localDateKey(d);
+    const t = map.get(key) ?? emptySlice();
+    const minutes = (segEnd - cursor) / 60000;
+    t.minutes += minutes;
+    if (train) {
+      t.trainMinutes += minutes;
+      t.nightMinutes += nightMinutes(new Date(cursor), new Date(segEnd));
+    } else {
+      t.passengerMinutes += minutes;
+    }
+    map.set(key, t);
+    cursor = segEnd;
   }
+}
 
-  const base = rate * (trainHours + passengerHours);
-  const night = rate * (settings.nightPercent / 100) * (nightMin / 60);
+function addMinutesOnDate(map: Map<string, DaySlice>, date: string, minutes: number, trainMinutes: number): void {
+  if (minutes <= 0) return;
+  const key = date || todayKey();
+  const t = map.get(key) ?? emptySlice();
+  t.minutes += minutes;
+  t.trainMinutes += trainMinutes;
+  t.passengerMinutes += Math.max(0, minutes - trainMinutes);
+  map.set(key, t);
+}
 
-  return {
-    minutes: totalMinutes,
-    trainMinutes,
-    passengerMinutes,
-    nightMinutes: nightMin,
-    singleLoco: false,
-    heavy: false,
-    extended: false,
-    base,
-    night,
+/** Посчитать заработок по дням и общий итог. */
+function buildEarnings(
+  map: Map<string, DaySlice>,
+  settings: EarningsSettings,
+  flags: PayFlags,
+): { totals: TripEarnings; parts: EarningsPart[] } | null {
+  if (map.size === 0) return null;
+  const rate = settings.hourlyRate;
+  const parts: EarningsPart[] = [];
+  const total: TripEarnings = {
+    minutes: 0,
+    trainMinutes: 0,
+    passengerMinutes: 0,
+    nightMinutes: 0,
+    singleLoco: flags.singleLoco,
+    heavy: flags.heavy,
+    extended: flags.extended,
+    base: 0,
+    night: 0,
     singleLocoPay: 0,
     hazard: 0,
     extendedPay: 0,
     heavyPay: 0,
-    total: base + night,
+    total: 0,
   };
+  const dates = [...map.keys()].sort();
+  for (const date of dates) {
+    const t = map.get(date)!;
+    if (t.minutes <= 0) continue;
+    const trainHours = t.trainMinutes / 60;
+    const passengerHours = t.passengerMinutes / 60;
+    const base = rate * (trainHours + passengerHours);
+    const night = rate * (settings.nightPercent / 100) * (t.nightMinutes / 60);
+    const singleLocoPay = flags.singleLoco ? rate * (settings.singleLocoPercent / 100) * trainHours : 0;
+    const hazard = rate * (settings.hazardPercent / 100) * trainHours;
+    const extendedPay = flags.extended ? rate * (settings.extendedPercent / 100) * trainHours : 0;
+    const heavyPay = flags.heavy ? rate * (settings.heavyPercent / 100) * trainHours : 0;
+    const part: EarningsPart = {
+      date,
+      minutes: t.minutes,
+      trainMinutes: t.trainMinutes,
+      passengerMinutes: t.passengerMinutes,
+      nightMinutes: t.nightMinutes,
+      base,
+      night,
+      singleLocoPay,
+      hazard,
+      extendedPay,
+      heavyPay,
+      total: base + night + singleLocoPay + hazard + extendedPay + heavyPay,
+    };
+    parts.push(part);
+    total.minutes += part.minutes;
+    total.trainMinutes += part.trainMinutes;
+    total.passengerMinutes += part.passengerMinutes;
+    total.nightMinutes += part.nightMinutes;
+    total.base += part.base;
+    total.night += part.night;
+    total.singleLocoPay += part.singleLocoPay;
+    total.hazard += part.hazard;
+    total.extendedPay += part.extendedPay;
+    total.heavyPay += part.heavyPay;
+    total.total += part.total;
+  }
+  return parts.length > 0 ? { totals: total, parts } : null;
+}
+
+/** Разбить смену на части: поездные часы (до 12 ч) и следование пассажиром. */
+function addShiftIntervals(
+  map: Map<string, DaySlice>,
+  start: Date | null,
+  fallbackDate: string,
+  workedMinutesTotal: number,
+  passengerOnly: boolean,
+): void {
+  if (workedMinutesTotal <= 0) return;
+  const trainMinutes = passengerOnly ? 0 : Math.min(workedMinutesTotal, MAX_TRAIN_HOURS * 60);
+  if (start) {
+    const trainEnd = new Date(start.getTime() + trainMinutes * 60000);
+    const end = new Date(start.getTime() + workedMinutesTotal * 60000);
+    addInterval(map, start, trainEnd, true);
+    addInterval(map, trainEnd, end, false);
+  } else {
+    addMinutesOnDate(map, fallbackDate, workedMinutesTotal, trainMinutes);
+  }
+}
+
+function addPassengerLeg(
+  map: Map<string, DaySlice>,
+  baseDate: string,
+  departTime: string,
+  arriveTime: string,
+): void {
+  const minutes = pairDuration(departTime, arriveTime) ?? 0;
+  if (minutes <= 0) return;
+  const depart = makeDate(baseDate, departTime);
+  if (depart) addInterval(map, depart, new Date(depart.getTime() + minutes * 60000), false);
+  else addMinutesOnDate(map, baseDate, minutes, 0);
+}
+
+function computeTripEarnings(
+  trip: Trip,
+  settings: EarningsSettings,
+): { totals: TripEarnings; parts: EarningsPart[] } | null {
+  const worked = workedMinutes(trip);
+  const workedMin = worked !== null && worked > 0 ? worked : 0;
+  const p = trip.surrender.passenger;
+  const legMin = dwellMinutes(p.departTime, p.arriveTime) ?? 0;
+  if (workedMin === 0 && legMin <= 0) return null;
+
+  const report = splitReportAt(trip.start.reportAt);
+  const handover = splitReportAt(trip.surrender.handoverAt);
+  const startRaw = new Date(trip.start.reportAt);
+  const start = Number.isNaN(startRaw.getTime()) ? null : startRaw;
+  const fallbackDate = report.date || handover.date || todayKey();
+
+  const map = new Map<string, DaySlice>();
+  addShiftIntervals(map, start, fallbackDate, workedMin, trip.surrender.passengerOnly === true);
+  if (legMin > 0) addPassengerLeg(map, handover.date || fallbackDate, p.departTime, p.arriveTime);
+
+  const weight = parseNum(trip.work.trainWeight);
+  const length = parseNum(trip.work.trainLength);
+  const flags: PayFlags = {
+    singleLoco: weight === 0 && length === 0,
+    heavy: (weight > 0 && weight >= settings.heavyWeight) || (length > 0 && length >= settings.longLength),
+    extended: trip.work.extendedSection,
+  };
+  return buildEarnings(map, settings, flags);
+}
+
+/** Заработок за одну поездку (смену). null — если не заполнено время работы. */
+export function tripEarnings(trip: Trip, settings: EarningsSettings): TripEarnings | null {
+  return computeTripEarnings(trip, settings)?.totals ?? null;
+}
+
+/** Заработок поездки по календарным дням: ночная смена делится между месяцами. */
+export function tripEarningsParts(trip: Trip, settings: EarningsSettings): EarningsPart[] | null {
+  return computeTripEarnings(trip, settings)?.parts ?? null;
+}
+
+/** Минуты следования пассажиром по одному направлению (туда или обратно). */
+function legMinutes(leg: PassengerLeg): number {
+  return pairDuration(leg.departTime, leg.arriveTime) ?? 0;
+}
+
+function computeManualShiftEarnings(
+  shift: ManualShift,
+  settings: EarningsSettings,
+): { totals: TripEarnings; parts: EarningsPart[] } | null {
+  const worked = pairDuration(shift.reportTime, shift.handoverTime);
+  const workedMin = worked !== null && worked > 0 ? worked : 0;
+  const legTotal = legMinutes(shift.passengerTo) + legMinutes(shift.passengerBack);
+  if (workedMin === 0 && legTotal <= 0) return null;
+
+  const map = new Map<string, DaySlice>();
+  const fallbackDate = shift.date || todayKey();
+  const start = makeDate(shift.date, shift.reportTime);
+  addShiftIntervals(map, start, fallbackDate, workedMin, shift.passengerOnly === true);
+  addPassengerLeg(map, fallbackDate, shift.passengerTo.departTime, shift.passengerTo.arriveTime);
+  addPassengerLeg(map, fallbackDate, shift.passengerBack.departTime, shift.passengerBack.arriveTime);
+
+  return buildEarnings(map, settings, { singleLoco: false, heavy: false, extended: false });
+}
+
+/** Заработок за ручную смену из календаря. */
+export function manualShiftEarnings(shift: ManualShift, settings: EarningsSettings): TripEarnings | null {
+  return computeManualShiftEarnings(shift, settings)?.totals ?? null;
+}
+
+/** Заработок ручной смены по календарным дням. */
+export function manualShiftEarningsParts(shift: ManualShift, settings: EarningsSettings): EarningsPart[] | null {
+  return computeManualShiftEarnings(shift, settings)?.parts ?? null;
 }
 
 export type EarningsStats = {
@@ -254,21 +407,6 @@ function emptyStats(): EarningsStats {
   };
 }
 
-function addStats(stats: EarningsStats, e: TripEarnings): void {
-  stats.shifts += 1;
-  stats.minutes += e.minutes;
-  stats.trainMinutes += e.trainMinutes;
-  stats.passengerMinutes += e.passengerMinutes;
-  stats.nightMinutes += e.nightMinutes;
-  stats.base += e.base;
-  stats.night += e.night;
-  stats.singleLocoPay += e.singleLocoPay;
-  stats.hazard += e.hazard;
-  stats.extendedPay += e.extendedPay;
-  stats.heavyPay += e.heavyPay;
-  stats.total += e.total;
-}
-
 /** Статистика за период по дате явки: from и to — YYYY-MM-DD, включительно. */
 export function periodStats(
   trips: Trip[],
@@ -278,21 +416,29 @@ export function periodStats(
   manualShifts: ManualShift[] = [],
 ): EarningsStats {
   const stats = emptyStats();
-  for (const trip of trips) {
-    const date = splitReportAt(trip.start.reportAt).date;
-    if (!date) continue;
-    if (from && date < from) continue;
-    if (to && date > to) continue;
-    const e = tripEarnings(trip, settings);
-    if (e) addStats(stats, e);
-  }
-  for (const shift of manualShifts) {
-    if (!shift.date) continue;
-    if (from && shift.date < from) continue;
-    if (to && shift.date > to) continue;
-    const e = manualShiftEarnings(shift, settings);
-    if (e) addStats(stats, e);
-  }
+  const inRange = (date: string) => (!from || date >= from) && (!to || date <= to);
+  const addParts = (parts: EarningsPart[] | null) => {
+    if (!parts) return;
+    let counted = false;
+    for (const part of parts) {
+      if (!inRange(part.date)) continue;
+      counted = true;
+      stats.minutes += part.minutes;
+      stats.trainMinutes += part.trainMinutes;
+      stats.passengerMinutes += part.passengerMinutes;
+      stats.nightMinutes += part.nightMinutes;
+      stats.base += part.base;
+      stats.night += part.night;
+      stats.singleLocoPay += part.singleLocoPay;
+      stats.hazard += part.hazard;
+      stats.extendedPay += part.extendedPay;
+      stats.heavyPay += part.heavyPay;
+      stats.total += part.total;
+    }
+    if (counted) stats.shifts += 1;
+  };
+  for (const trip of trips) addParts(tripEarningsParts(trip, settings));
+  for (const shift of manualShifts) addParts(manualShiftEarningsParts(shift, settings));
   return stats;
 }
 

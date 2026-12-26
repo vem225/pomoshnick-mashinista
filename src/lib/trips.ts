@@ -118,6 +118,7 @@ export type TripPassenger = {
 /** Сдача локомотива. */
 export type TripSurrender = {
   handoverAt: string; // YYYY-MM-DDTHH:mm — дата и время сдачи
+  passengerOnly: boolean; // вся поездка — только следование пассажиром
   passenger: TripPassenger; // следование пассажиром
   startTime: string; // начало приёмки, HH:MM
   endTime: string; // конец приёмки, HH:MM
@@ -301,6 +302,7 @@ function normalizeDocuments(value: unknown): TripDocuments {
 export function emptySurrender(): TripSurrender {
   return {
     handoverAt: "",
+    passengerOnly: false,
     passenger: emptyPassenger(),
     startTime: "",
     endTime: "",
@@ -397,6 +399,7 @@ function normalizeSurrender(value: unknown): TripSurrender {
   const p = (s.passenger && typeof s.passenger === "object" ? s.passenger : {}) as Record<string, unknown>;
   return {
     handoverAt: text(s.handoverAt),
+    passengerOnly: s.passengerOnly === true,
     passenger: {
       trainNumber: text(p.trainNumber),
       departStation: text(p.departStation),

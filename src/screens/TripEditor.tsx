@@ -1576,6 +1576,14 @@ function SurrenderTab({ trip, commit }: TabProps) {
 
       <div className="card form">
         <h3>Следование пассажиром</h3>
+        <label className="check-line">
+          <input
+            type="checkbox"
+            checked={s.passengerOnly}
+            onChange={(e) => setS({ passengerOnly: e.target.checked }, "passengerOnly")}
+          />
+          <span>Вся поездка — только следование пассажиром</span>
+        </label>
         <label className="field">
           <span className="field-label">Номер поезда</span>
           <input
@@ -1625,6 +1633,9 @@ function SurrenderTab({ trip, commit }: TabProps) {
         </div>
         <p className="hint">
           Время в пути считается пассажирскими часами. Если время прибытия раньше времени отправления, поездка идёт через полночь. Эти часы входят в доход.
+          {s.passengerOnly
+            ? " Вся поездка считается следованием пассажиром: поездные часы не начисляются."
+            : ""}
         </p>
       </div>
     </div>

@@ -14,6 +14,7 @@ export type ManualShift = {
   crew: string; // локомотивная бригада
   reportTime: string; // время явки, HH:MM
   handoverTime: string; // время сдачи, HH:MM
+  passengerOnly: boolean; // вся смена — только следование пассажиром
   passengerTo: PassengerLeg; // следование пассажиром туда
   passengerBack: PassengerLeg; // следование пассажиром обратно
 };
@@ -32,6 +33,7 @@ export function emptyManualShift(date: string): ManualShift {
     crew: "",
     reportTime: "",
     handoverTime: "",
+    passengerOnly: false,
     passengerTo: emptyLeg(),
     passengerBack: emptyLeg(),
   };
@@ -55,6 +57,7 @@ function normalizeShift(raw: unknown, index: number): ManualShift {
     crew: text(s.crew),
     reportTime: text(s.reportTime),
     handoverTime: text(s.handoverTime),
+    passengerOnly: s.passengerOnly === true,
     passengerTo: leg(s.passengerTo),
     passengerBack: leg(s.passengerBack),
   };

@@ -42,10 +42,19 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** Дата и время поездки для календаря: дата явки, а если её нет — дата сдачи. */
+function tripDay(trip: Trip): { date: string; time: string } {
+  const report = splitReportAt(trip.start.reportAt);
+  if (report.date) return report;
+  const handover = splitReportAt(trip.surrender.handoverAt);
+  if (handover.date) return handover;
+  return { date: "", time: trip.surrender.passenger.departTime };
+}
+
 function dayTrips(trips: Trip[], key: string): Trip[] {
   return trips
-    .filter((t) => splitReportAt(t.start.reportAt).date === key)
-    .sort((a, b) => splitReportAt(a.start.reportAt).time.localeCompare(splitReportAt(b.start.reportAt).time));
+    .filter((t) => tripDay(t).date === key)
+    .sort((a, b) => tripDay(a).time.localeCompare(tripDay(b).time));
 }
 
 function dayManual(shifts: ManualShift[], key: string): ManualShift[] {
@@ -208,6 +217,13 @@ function ManualShiftForm({
   const duration = pairDuration(shift.reportTime, shift.handoverTime);
   const timesFilled = shift.reportTime !== "" && shift.handoverTime !== "";
   const timesOk = timesFilled && duration !== null && duration > 0;
+  const legDuration = (leg: PassengerLeg) => pairDuration(leg.departTime, leg.arriveTime);
+  const toDur = legDuration(shift.passengerTo);
+  const backDur = legDuration(shift.passengerBack);
+  const passengerOk = (toDur !== null && toDur > 0) || (backDur !== null && backDur > 0);
+  const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(shift.date);
+  const canSave = dateOk && (timesOk || passengerOk);
+  const totalDuration = timesOk ? duration : (toDur && toDur > 0 ? toDur : 0) + (backDur && backDur > 0 ? backDur : 0);
   const setLeg = (which: "passengerTo" | "passengerBack", patch: Partial<PassengerLeg>) =>
     setShift((s) => ({ ...s, [which]: { ...s[which], ...patch } }));
 
@@ -245,6 +261,15 @@ function ManualShiftForm({
     <div className="manual-form">
       <h4 className="manual-form-title">{isNew ? "Новая смена" : "Смена вручную"}</h4>
       <label className="field">
+        <span className="field-label">Дата смены</span>
+        <input
+          type="date"
+          value={shift.date}
+          onChange={(e) => set({ date: e.target.value })}
+          aria-label="Дата смены"
+        />
+      </label>
+      <label className="field">
         <span className="field-label">Название смены</span>
         <input
           value={shift.title}
@@ -271,6 +296,14 @@ function ManualShiftForm({
           ))}
         </div>
       )}
+      <label className="check-line">
+        <input
+          type="checkbox"
+          checked={shift.passengerOnly}
+          onChange={(e) => set({ passengerOnly: e.target.checked })}
+        />
+        <span>Только следование пассажиром (без поездной работы)</span>
+      </label>
       <div className="grid-2">
         <label className="field">
           <span className="field-label">Время явки</span>
@@ -294,20 +327,24 @@ function ManualShiftForm({
       {legFields("passengerTo", "Следование пассажиром: туда", "Туда")}
       {legFields("passengerBack", "Следование пассажиром: обратно", "Обратно")}
       <p className="hint">
-        Заработок по часам: первые 12 ч смены — поездная работа, всё свыше 12 ч и следование пассажиром — пассажиром.
-        Ночные и другие надбавки — из «Настроек» → «Заработок».
+        {shift.passengerOnly
+          ? "Вся смена считается следованием пассажиром. Время можно указать в полях следования пассажиром."
+          : "Заработок по часам: первые 12 ч смены — поездная работа, всё свыше 12 ч и следование пассажиром — пассажиром."}{" "}
+        Ночные и другие надбавки — из «Настроек» → «Заработок». Если время сдачи раньше времени явки, смена заканчивается на следующий день.
       </p>
-      {timesOk && duration !== null ? (
-        <p className="hint">Длительность смены: {formatDuration(duration)}.</p>
+      {canSave && totalDuration > 0 ? (
+        <p className="hint">Длительность смены: {formatDuration(totalDuration)}.</p>
       ) : (
         <p className="hint">
-          {timesFilled
-            ? "Время сдачи совпадает с временем явки. Проверьте время."
-            : "Укажите время явки и время сдачи, чтобы сохранить смену и посчитать заработок."}
+          {!dateOk
+            ? "Укажите дату смены."
+            : timesFilled
+              ? "Время сдачи совпадает с временем явки. Укажите время явки и сдачи или время следования пассажиром."
+              : "Укажите время явки и сдачи (или время следования пассажиром), чтобы сохранить смену и посчитать заработок."}
         </p>
       )}
       <div className="row-actions">
-        <button type="button" className="btn primary" onClick={() => onSave(shift)} disabled={!timesOk}>
+        <button type="button" className="btn primary" onClick={() => onSave(shift)} disabled={!canSave}>
           Сохранить
         </button>
         <button type="button" className="btn secondary" onClick={onCancel}>
@@ -349,6 +386,14 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
       exists ? manualShifts.map((s) => (s.id === shift.id ? shift : s)) : [...manualShifts, shift],
     );
     setEditingShift(null);
+    // Показываем в календаре тот день, на который сохранена смена.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(shift.date)) {
+      const d = new Date(`${shift.date}T00:00:00`);
+      if (!Number.isNaN(d.getTime())) {
+        setSelected(shift.date);
+        setCursor(new Date(d.getFullYear(), d.getMonth(), 1));
+      }
+    }
   };
 
   const removeShift = (id: string) => {
@@ -373,7 +418,7 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
     const add = (date: string) => {
       if (date) map.set(date, (map.get(date) ?? 0) + 1);
     };
-    for (const trip of trips) add(splitReportAt(trip.start.reportAt).date);
+    for (const trip of trips) add(tripDay(trip).date);
     for (const shift of manualShifts) add(shift.date);
     return map;
   }, [trips, manualShifts]);
@@ -399,7 +444,7 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
       | { kind: "trip"; time: string; trip: Trip }
       | { kind: "manual"; time: string; shift: ManualShift }
     )[] = [
-      ...selectedShifts.map((trip) => ({ kind: "trip" as const, time: splitReportAt(trip.start.reportAt).time, trip })),
+      ...selectedShifts.map((trip) => ({ kind: "trip" as const, time: tripDay(trip).time, trip })),
       ...selectedManual.map((shift) => ({ kind: "manual" as const, time: shift.reportTime, shift })),
     ];
     return items.sort((a, b) => a.time.localeCompare(b.time));
@@ -575,7 +620,10 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
                 const trip = item.trip;
                 const startTime = splitReportAt(trip.start.reportAt).time;
                 const endTime = splitReportAt(trip.surrender.handoverAt).time;
-                const time = startTime && endTime ? `${startTime}-${endTime}` : startTime;
+                const legTime = trip.surrender.passenger.departTime && trip.surrender.passenger.arriveTime
+                  ? `${trip.surrender.passenger.departTime}-${trip.surrender.passenger.arriveTime}`
+                  : "";
+                const time = startTime && endTime ? `${startTime}-${endTime}` : startTime || endTime || legTime;
                 const sub = shiftSubtitle(trip);
                 const route = tripRoute(trip);
                 const e = tripEarnings(trip, earn);
@@ -618,10 +666,11 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
                 );
               }
               const shift = item.shift;
+              const leg = [shift.passengerTo, shift.passengerBack].find((l) => l.departTime && l.arriveTime);
               const time =
                 shift.reportTime && shift.handoverTime
                   ? `${shift.reportTime}-${shift.handoverTime}`
-                  : shift.reportTime || shift.handoverTime;
+                  : shift.reportTime || shift.handoverTime || (leg ? `${leg.departTime}-${leg.arriveTime}` : "");
               const e = manualShiftEarnings(shift, earn);
               const payOpen = !!openPay[shift.id];
               return (
