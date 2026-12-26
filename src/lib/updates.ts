@@ -3,12 +3,30 @@
  *
  * Приложение смотрит последний релиз в репозитории и сравнивает его версию со своей.
  * Если версия новее — показывает уведомление со ссылкой на скачивание APK.
+ *
+ * Ссылка на скачивание ведёт на сайт приложения: он сразу перенаправляет на прямой адрес
+ * файла (release-assets.githubusercontent.com). Так на телефоне скачивание не зависит
+ * от страницы GitHub. Если api.github.com не ответил (лимит запросов, сбой сети),
+ * версия запрашивается через тот же сайт.
  */
 
 import { loadData, saveData } from "./storage";
 import { isTauri } from "./cloud";
 
 export const REPO = "vem225/pomoshnick-mashinista";
+export const SITE_URL = "https://pomoshchnik-mashinista-6gkipj-preview.freebuff.site";
+/** Прямая ссылка на APK последней версии (перенаправление сайта на release-assets). */
+export const DOWNLOAD_URL = `${SITE_URL}/update/download`;
+const LATEST_URL = `${SITE_URL}/update/latest`;
+
+/** Ссылка на скачивание: сайт перенаправляет на прямой адрес файла (release-assets). */
+export function directDownloadUrl(tag: string, assetUrl?: string): string {
+  const q = new URLSearchParams();
+  if (tag) q.set("tag", tag);
+  if (assetUrl) q.set("u", assetUrl);
+  const s = q.toString();
+  return s ? `${DOWNLOAD_URL}?${s}` : DOWNLOAD_URL;
+}
 
 export const APP_VERSION: string = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.1.0";
 
@@ -64,11 +82,8 @@ export function isNewer(remote: string, local: string): boolean {
   return false;
 }
 
-/** Проверить последний релиз на GitHub. Учитывает и бета-версии (pre-release). */
-export async function checkForUpdate(): Promise<CheckResult> {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    return { status: "error", message: "Нет интернета." };
-  }
+/** Проверка напрямую через api.github.com. */
+async function checkGithub(): Promise<CheckResult> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 10_000);
   let res: Response;
@@ -94,15 +109,73 @@ export async function checkForUpdate(): Promise<CheckResult> {
   }
   const data = list.find((r) => r && r.draft !== true);
   if (!data) return { status: "none" };
-  const version = (data.tag_name ?? "").replace(/^v/i, "");
+  const version = (data.tag_name ?? "").replace(/^v/i, "").trim();
   if (!version) return { status: "error", message: "В последнем релизе не указана версия." };
   if (!isNewer(version, APP_VERSION)) return { status: "latest" };
   const apk = (data.assets ?? []).find((a) => a.name && a.name.toLowerCase().endsWith(".apk"));
-  const url = apk?.browser_download_url || data.html_url || `https://github.com/${REPO}/releases/latest`;
+  const tag = (data.tag_name ?? `v${version}`).trim();
   return {
     status: "update",
-    info: { version, url, notes: (data.body ?? "").trim(), prerelease: data.prerelease === true },
+    info: {
+      version,
+      url: directDownloadUrl(tag, apk?.browser_download_url),
+      notes: (data.body ?? "").trim(),
+      prerelease: data.prerelease === true,
+    },
   };
+}
+
+type SiteLatest = { version?: string; tag?: string; notes?: string; prerelease?: boolean };
+
+/** Запасная проверка через сайт приложения (он сам спрашивает релизы GitHub). */
+async function checkSite(): Promise<CheckResult> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10_000);
+  let res: Response;
+  try {
+    res = await fetch(LATEST_URL, {
+      headers: { Accept: "application/json" },
+      signal: ctrl.signal,
+      cache: "no-store",
+    });
+  } catch {
+    return { status: "error", message: "Не удалось проверить обновления. Проверьте интернет." };
+  } finally {
+    clearTimeout(timer);
+  }
+  if (res.status === 404) return { status: "none" };
+  if (!res.ok) return { status: "error", message: `Сайт приложения ответил ошибкой (${res.status}).` };
+  let data: SiteLatest;
+  try {
+    const raw: unknown = await res.json();
+    data = raw && typeof raw === "object" ? (raw as SiteLatest) : {};
+  } catch {
+    return { status: "error", message: "Сайт приложения вернул непонятный ответ." };
+  }
+  const version = String(data.version ?? "").replace(/^v/i, "").trim();
+  if (!version) return { status: "error", message: "В последнем релизе не указана версия." };
+  if (!isNewer(version, APP_VERSION)) return { status: "latest" };
+  const tag = String(data.tag ?? `v${version}`).trim();
+  return {
+    status: "update",
+    info: {
+      version,
+      url: directDownloadUrl(tag),
+      notes: String(data.notes ?? "").trim(),
+      prerelease: data.prerelease === true,
+    },
+  };
+}
+
+/** Проверить последний релиз на GitHub. Учитывает и бета-версии (pre-release). */
+export async function checkForUpdate(): Promise<CheckResult> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return { status: "error", message: "Нет интернета." };
+  }
+  const gh = await checkGithub();
+  if (gh.status !== "error") return gh;
+  const site = await checkSite();
+  return site.status === "error" ? gh : site;
 }
 
 /** Открыть ссылку в браузере. В приложении Android — через системный браузер. */
