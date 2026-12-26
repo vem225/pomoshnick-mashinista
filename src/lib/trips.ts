@@ -88,6 +88,13 @@ export type TripStop = {
   dwell: number; // минут простоял
 };
 
+/** Включённая группа постоянных ограничений скорости (снимок текста на момент включения). */
+export type PermanentLimit = {
+  id: string; // id группы из справочника
+  name: string; // название группы
+  text: string; // текст ограничений
+};
+
 /** Поездная работа. */
 export type TripWork = {
   departure: string; // откуда отправляемся, например «Рыбное»
@@ -95,6 +102,7 @@ export type TripWork = {
   stretchFrom: string; // станция отправления перегона
   stretchTo: string; // станция назначения перегона
   routeVia: string; // id пути (через что едем), например «voskresensk»
+  permanentLimits: PermanentLimit[]; // постоянные ограничения: включённые группы
   stops: TripStop[]; // остановки в пути
   speedLimits: string; // ограничения скорости (заметка)
   speedLimitsMarks: HighlightMark[]; // цветовые выделения в ограничениях скорости
@@ -354,6 +362,25 @@ function marks(value: unknown, length: number): HighlightMark[] {
   return merged;
 }
 
+function normalizePermanentLimits(value: unknown): PermanentLimit[] {
+  if (!Array.isArray(value)) return [];
+  const out: PermanentLimit[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < value.length && out.length < 100; i++) {
+    const raw = value[i];
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    const id = text(r.id) || `limit-${i}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const name = text(r.name).slice(0, 120);
+    const body = text(r.text).slice(0, 20000);
+    if (!name && !body) continue;
+    out.push({ id, name, text: body });
+  }
+  return out;
+}
+
 function normalizeWork(value: unknown): TripWork {
   const w = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const rawStops = Array.isArray(w.stops) ? w.stops : [];
@@ -369,12 +396,14 @@ function normalizeWork(value: unknown): TripWork {
   });
   const speedLimits = text(w.speedLimits);
   const brakeTests = text(w.brakeTests);
+  const permanentLimits = normalizePermanentLimits(w.permanentLimits);
   return {
     departure: text(w.departure),
     trainNumber: text(w.trainNumber),
     stretchFrom: text(w.stretchFrom),
     stretchTo: text(w.stretchTo),
     routeVia: text(w.routeVia),
+    permanentLimits,
     stops,
     speedLimits,
     speedLimitsMarks: marks(w.speedLimitsMarks, speedLimits.length),
@@ -499,6 +528,7 @@ function buildEmptyTrip(id: string = newId()): Trip {
       stretchFrom: "",
       stretchTo: "",
       routeVia: "",
+      permanentLimits: [],
       stops: [],
       speedLimits: "",
       speedLimitsMarks: [],

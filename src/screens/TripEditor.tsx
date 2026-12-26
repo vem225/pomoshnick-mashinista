@@ -1,8 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckToggle, Counter } from "../components/controls";
 import { HighlightTextarea } from "../components/HighlightTextarea";
-import { BackIcon, CrossIcon, PlusIcon, RedoIcon, UndoIcon } from "../components/icons";
+import {
+  BackIcon,
+  ChevronDownIcon,
+  CrossIcon,
+  PencilIcon,
+  PlusIcon,
+  RedoIcon,
+  TrashIcon,
+  UndoIcon,
+} from "../components/icons";
 import { createCrew, loadCrews, saveCrews, type Crew } from "../lib/crews";
+import {
+  createLimitGroup,
+  loadLimitGroups,
+  saveLimitGroups,
+  LIMIT_GROUP_NAME_MAX,
+  LIMIT_GROUP_TEXT_MAX,
+  type LimitGroup,
+} from "../lib/limitGroups";
 import {
   EXTRA_LABELS,
   createNewTrip,
@@ -1150,6 +1167,12 @@ function WorkTab({ trip, commit }: TabProps) {
   const w = trip.work;
   const [sub, setSub] = useState<WorkSub>("train");
   const earn = tripEarnings(trip, loadEarnings());
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const [groups, setGroups] = useState<LimitGroup[]>(() => loadLimitGroups());
+  const [groupFormOpen, setGroupFormOpen] = useState(false);
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const [groupName, setGroupName] = useState("");
+  const [groupText, setGroupText] = useState("");
   const setTrainNum = (field: "trainWeight" | "trainLength", value: string) => {
     const clean = value.replace(/[^\d.,]/g, "").slice(0, 9);
     setW({ [field]: clean }, field);
@@ -1191,6 +1214,79 @@ function WorkTab({ trip, commit }: TabProps) {
       (t) => ({ ...t, work: { ...t.work, stops: t.work.stops.filter((s) => s.id !== id) } }),
       `work.stops.remove.${id}`,
     );
+
+  /** Включить или выключить группу постоянных ограничений в этой поездке. */
+  const togglePermanent = (group: { id: string; name: string; text: string }) =>
+    commit((t) => {
+      const has = t.work.permanentLimits.some((g) => g.id === group.id);
+      return {
+        ...t,
+        work: {
+          ...t.work,
+          permanentLimits: has
+            ? t.work.permanentLimits.filter((g) => g.id !== group.id)
+            : [...t.work.permanentLimits, { id: group.id, name: group.name, text: group.text }],
+        },
+      };
+    }, `work.permanentLimits.${group.id}`);
+
+  const resetGroupForm = () => {
+    setGroupFormOpen(false);
+    setGroupId(null);
+    setGroupName("");
+    setGroupText("");
+  };
+
+  const openGroupForm = (group?: LimitGroup) => {
+    setGroupFormOpen(true);
+    setGroupId(group?.id ?? null);
+    setGroupName(group?.name ?? "");
+    setGroupText(group?.text ?? "");
+  };
+
+  const saveGroup = () => {
+    const name = groupName.trim();
+    const body = groupText.trim();
+    if (!name || !body) return;
+    const now = new Date().toISOString();
+    const savedId = groupId;
+    const next = savedId
+      ? groups.map((g) => (g.id === savedId ? { ...g, name, text: body, updatedAt: now } : g))
+      : [createLimitGroup(name, body), ...groups];
+    setGroups(next);
+    saveLimitGroups(next);
+    // Группа уже включена в эту поездку — обновляем её текст на месте.
+    if (savedId && w.permanentLimits.some((g) => g.id === savedId)) {
+      commit(
+        (t) => ({
+          ...t,
+          work: {
+            ...t.work,
+            permanentLimits: t.work.permanentLimits.map((g) =>
+              g.id === savedId ? { ...g, name, text: body } : g,
+            ),
+          },
+        }),
+        `work.permanentLimits.edit.${savedId}`,
+      );
+    }
+    resetGroupForm();
+  };
+
+  const removeGroup = (group: LimitGroup) => {
+    if (!window.confirm(`Удалить группу ограничений «${group.name}»?`)) return;
+    const next = groups.filter((g) => g.id !== group.id);
+    setGroups(next);
+    saveLimitGroups(next);
+    if (groupId === group.id) resetGroupForm();
+  };
+
+  const allGroups = [
+    ...groups.map((g) => ({ id: g.id, name: g.name, text: g.text, missing: false })),
+    ...w.permanentLimits
+      .filter((p) => !groups.some((g) => g.id === p.id))
+      .map((p) => ({ id: p.id, name: p.name || "Без названия", text: p.text, missing: true })),
+  ];
 
   return (
     <div className="stack">
@@ -1357,8 +1453,151 @@ function WorkTab({ trip, commit }: TabProps) {
       {sub === "limits" && (
         <div className="card form">
           <h3>Ограничения скорости и пробы тормозов</h3>
+
+          {w.permanentLimits.length > 0 && (
+            <div className="field">
+              <span className="field-label">Постоянные ограничения</span>
+              <div className="perm-limits">
+                {w.permanentLimits.map((g) => (
+                  <div className="perm-limit" key={g.id}>
+                    <div className="perm-limit-head">
+                      <strong>{g.name || "Без названия"}</strong>
+                      <button
+                        type="button"
+                        className="btn icon"
+                        onClick={() => togglePermanent(g)}
+                        aria-label={`Выключить постоянные ограничения «${g.name}»`}
+                      >
+                        <CrossIcon size={16} />
+                      </button>
+                    </div>
+                    <p className="perm-limit-text">{g.text}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="btn secondary btn-add perm-toggle"
+            aria-expanded={limitsOpen}
+            onClick={() => setLimitsOpen((v) => !v)}
+          >
+            <ChevronDownIcon size={18} />
+            <span>Постоянные ограничения</span>
+            {w.permanentLimits.length > 0 && (
+              <span className="perm-count" aria-label={`Включено групп: ${w.permanentLimits.length}`}>
+                {w.permanentLimits.length}
+              </span>
+            )}
+          </button>
+
+          {limitsOpen && (
+            <div className="perm-panel">
+              <p className="hint">
+                Группы постоянных ограничений, которые действуют на перегоне. Отметьте нужные — их текст
+                появится выше и попадёт в отчёт. Временные ограничения запишите в поле ниже.
+              </p>
+
+              {allGroups.length === 0 ? (
+                <p className="hint">Групп пока нет. Создайте первую кнопкой «Добавить группу».</p>
+              ) : (
+                <div className="perm-groups">
+                  {allGroups.map((g) => {
+                    const active = w.permanentLimits.some((p) => p.id === g.id);
+                    const src = g.missing ? undefined : groups.find((x) => x.id === g.id);
+                    return (
+                      <div className={`perm-group ${active ? "active" : ""}`} key={g.id}>
+                        <div className="perm-group-main">
+                          <label className="check-line">
+                            <input type="checkbox" checked={active} onChange={() => togglePermanent(g)} />
+                            <span className="perm-group-name">{g.name}</span>
+                          </label>
+                          {src && (
+                            <div className="item-actions">
+                              <button
+                                type="button"
+                                className="btn icon"
+                                onClick={() => openGroupForm(src)}
+                                aria-label={`Редактировать группу «${g.name}»`}
+                              >
+                                <PencilIcon size={17} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn icon"
+                                onClick={() => removeGroup(src)}
+                                aria-label={`Удалить группу «${g.name}»`}
+                              >
+                                <TrashIcon size={18} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <p className="perm-group-text">{g.text}</p>
+                        {g.missing && (
+                          <span className="perm-group-note">
+                            Группы нет в списке — ограничение сохранено в поездке.
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {!groupFormOpen ? (
+                <button type="button" className="btn secondary btn-add" onClick={() => openGroupForm()}>
+                  <PlusIcon size={18} />
+                  <span>Добавить группу</span>
+                </button>
+              ) : (
+                <div className="save-crew perm-form">
+                  <label className="field">
+                    <span className="field-label">Название группы</span>
+                    <input
+                      value={groupName}
+                      onChange={(e) => setGroupName(e.target.value)}
+                      placeholder="Например, Рыбное — Бекасово"
+                      aria-label="Название группы ограничений"
+                      maxLength={LIMIT_GROUP_NAME_MAX}
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Ограничения</span>
+                    <textarea
+                      value={groupText}
+                      onChange={(e) => setGroupText(e.target.value)}
+                      placeholder={"Например:\n142,1 км 60\n158,9 км 40"}
+                      aria-label="Текст группы ограничений"
+                      rows={6}
+                      maxLength={LIMIT_GROUP_TEXT_MAX}
+                    />
+                  </label>
+                  <p className="hint">
+                    Пишите по одному ограничению в строке. Группу можно включить в любой поездке.
+                  </p>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="btn primary"
+                      onClick={saveGroup}
+                      disabled={!groupName.trim() || !groupText.trim()}
+                    >
+                      {groupId ? "Сохранить изменения" : "Сохранить группу"}
+                    </button>
+                    <button type="button" className="btn secondary" onClick={resetGroupForm}>
+                      Отмена
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="field">
-            <span className="field-label">Ограничения скорости</span>
+            <span className="field-label">Временные ограничения скорости</span>
             <HighlightTextarea
               value={w.speedLimits}
               marks={w.speedLimitsMarks}
@@ -1384,8 +1623,9 @@ function WorkTab({ trip, commit }: TabProps) {
             />
           </div>
           <p className="hint">
-            Чтобы выделить текст цветом, выделите его в поле и нажмите кружок нужного цвета. Выделение сохраняется
-            вместе с поездкой. В отчёт текст попадает как обычно.
+            Постоянные ограничения включаются кнопкой выше и сохраняются вместе с поездкой. Чтобы выделить текст
+            цветом, выделите его в поле и нажмите кружок нужного цвета. Выделение сохраняется вместе с поездкой.
+            В отчёт текст попадает как обычно.
           </p>
         </div>
       )}

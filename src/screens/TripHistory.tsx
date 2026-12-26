@@ -198,16 +198,24 @@ function TripReport({ trip }: { trip: Trip }) {
             value={`приб. ${stop.arrival || "—"}, отпр. ${stop.departure || "—"}, простой ${stop.dwell} мин`}
           />
         ))}
-        {(trip.work.speedLimits.trim() !== "" || trip.work.brakeTests.trim() !== "") && (
+        {trip.work.permanentLimits.map((g) => (
           <ReportRow
-            label="Ограничения скорости и пробы тормозов"
-            value={[
-              trip.work.speedLimits.trim() !== "" && `Ограничения скорости: ${trip.work.speedLimits}`,
-              trip.work.brakeTests.trim() !== "" && `Пробы тормозов: ${trip.work.brakeTests}`,
-            ]
-              .filter(Boolean)
-              .join("; ")}
+            key={`permanent-${g.id}`}
+            label={`Постоянные ограничения: ${g.name || "—"}`}
+            value={
+              g.text
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .join("; ") || "—"
+            }
           />
+        ))}
+        {trip.work.speedLimits.trim() !== "" && (
+          <ReportRow label="Ограничения скорости" value={trip.work.speedLimits} />
+        )}
+        {trip.work.brakeTests.trim() !== "" && (
+          <ReportRow label="Пробы тормозов" value={trip.work.brakeTests} />
         )}
         {trip.work.remarks.trim() !== "" && (
           <ReportRow label="Замечания и приказы по поездке" value={trip.work.remarks} />

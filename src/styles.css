@@ -1701,6 +1701,111 @@ textarea:focus-visible {
   width: 100%;
 }
 
+/* ===== Постоянные ограничения ===== */
+
+.perm-toggle svg {
+  transition: transform 0.15s ease;
+}
+
+.perm-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.perm-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  height: 1.45rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.perm-panel {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  background: var(--surface-2);
+}
+
+.perm-panel textarea,
+.perm-panel input:not([type="checkbox"]) {
+  background: var(--surface);
+}
+
+.perm-limits,
+.perm-groups {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.perm-limit,
+.perm-group {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 0.8rem;
+  background: var(--surface-2);
+}
+
+.perm-limit-head,
+.perm-group-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.perm-group.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.perm-limit-head strong,
+.perm-group-name {
+  min-width: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.perm-limit-text,
+.perm-group-text {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.perm-group-text {
+  padding-left: 1.9rem;
+  color: var(--muted);
+}
+
+.perm-group-note {
+  padding-left: 1.9rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.perm-group .check-line {
+  flex: 1;
+  min-width: 0;
+}
+
+.perm-form {
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
 /* ===== Аккуратные движения ===== */
 
 @media (prefers-reduced-motion: no-preference) {
