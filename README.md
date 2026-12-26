@@ -112,6 +112,8 @@ docs/screenshots/   скриншоты для README
 1. Поднять версию в `package.json` и `src-tauri/tauri.conf.json`.
 2. Собрать APK.
 3. Создать релиз с тегом `vX.Y.Z` и прикрепить APK. Для беты — тег вида `vX.Y.Z-beta.1` и галочка «Pre-release».
+4. Положить APK рядом с сайтом: `mkdir -p dist/update && cp build/<apk> dist/update/pomoshnik-mashinista.apk` и записать `dist/update/latest.json` с полями `version`, `tag`, `notes`, `prerelease`, `apk`.
+5. Опубликовать сайт. Так кнопка «Скачать» в приложении отдаёт APK напрямую с сайта, без GitHub.
 
 ## 📄 Лицензия
 
