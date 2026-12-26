@@ -5,16 +5,18 @@ import { APP_VERSION, checkForUpdate, loadUpdatePrefs, openExternal, type Update
 import { getCloudStatus, initCloudSync, resolveConflict, subscribeCloudStatus, type CloudStatus } from "./lib/cloudSync";
 import TripsScreen from "./screens/TripsScreen";
 import CalendarScreen from "./screens/CalendarScreen";
+import StatsScreen from "./screens/StatsScreen";
 import NotesScreen from "./screens/NotesScreen";
 import SettingsScreen from "./screens/SettingsScreen";
 import OnboardingScreen from "./screens/OnboardingScreen";
-import { CalendarIcon, GearIcon, NoteIcon, RouteIcon, TrainIcon } from "./components/icons";
+import { CalendarIcon, GearIcon, NoteIcon, RouteIcon, StatsIcon, TrainIcon } from "./components/icons";
 
-type Tab = "trips" | "calendar" | "notes" | "settings";
+type Tab = "trips" | "calendar" | "stats" | "notes" | "settings";
 
 const TAB_TITLES: Record<Tab, string> = {
   trips: "Поездки",
   calendar: "Календарь",
+  stats: "Статистика",
   notes: "Заметки",
   settings: "Настройки",
 };
@@ -178,6 +180,7 @@ export default function App() {
       <main className={`content ${editingTrip ? "content-flush" : ""}`}>
         {tab === "trips" && <TripsScreen onEditingChange={setEditingTrip} />}
         {tab === "calendar" && <CalendarScreen onEditingChange={setEditingTrip} />}
+        {tab === "stats" && <StatsScreen />}
         {tab === "notes" && <NotesScreen />}
         {tab === "settings" && <SettingsScreen appearance={appearance} onChange={updateAppearance} />}
       </main>
@@ -191,6 +194,7 @@ export default function App() {
             label="Календарь"
             icon={<CalendarIcon />}
           />
+          <TabButton active={tab === "stats"} onClick={() => openTab("stats")} label="Статистика" icon={<StatsIcon />} />
           <TabButton active={tab === "notes"} onClick={() => openTab("notes")} label="Заметки" icon={<NoteIcon />} />
           <TabButton active={tab === "settings"} onClick={() => openTab("settings")} label="Настройки" icon={<GearIcon />} />
         </nav>

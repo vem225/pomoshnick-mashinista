@@ -588,8 +588,8 @@ textarea {
 
 .tabbar {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.35rem;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.2rem;
   border-top: 1px solid var(--border);
   background: var(--surface);
   padding: 0.4rem 0.5rem calc(0.4rem + env(safe-area-inset-bottom));

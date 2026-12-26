@@ -158,6 +158,15 @@ export function SearchIcon(props: IconProps) {
   );
 }
 
+export function StatsIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 4v16h16" />
+      <path d="M8 16v-5M12 16V8M16 16v-8" />
+    </Svg>
+  );
+}
+
 export function CalendarIcon(props: IconProps) {
   return (
     <Svg {...props}>

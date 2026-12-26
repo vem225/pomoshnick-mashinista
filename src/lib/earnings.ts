@@ -453,6 +453,8 @@ export function manualShiftEarningsParts(shift: ManualShift, settings: EarningsS
 
 export type EarningsStats = {
   shifts: number;
+  trips: number;
+  manualShifts: number;
   minutes: number;
   trainMinutes: number;
   passengerMinutes: number;
@@ -469,6 +471,8 @@ export type EarningsStats = {
 function emptyStats(): EarningsStats {
   return {
     shifts: 0,
+    trips: 0,
+    manualShifts: 0,
     minutes: 0,
     trainMinutes: 0,
     passengerMinutes: 0,
@@ -493,7 +497,7 @@ export function periodStats(
 ): EarningsStats {
   const stats = emptyStats();
   const inRange = (date: string) => (!from || date >= from) && (!to || date <= to);
-  const addParts = (parts: EarningsPart[] | null) => {
+  const addParts = (parts: EarningsPart[] | null, kind: "trip" | "manual") => {
     if (!parts) return;
     let counted = false;
     for (const part of parts) {
@@ -511,10 +515,14 @@ export function periodStats(
       stats.heavyPay += part.heavyPay;
       stats.total += part.total;
     }
-    if (counted) stats.shifts += 1;
+    if (counted) {
+      stats.shifts += 1;
+      if (kind === "trip") stats.trips += 1;
+      else stats.manualShifts += 1;
+    }
   };
-  for (const trip of trips) addParts(tripEarningsParts(trip, settings));
-  for (const shift of manualShifts) addParts(manualShiftEarningsParts(shift, settings));
+  for (const trip of trips) addParts(tripEarningsParts(trip, settings), "trip");
+  for (const shift of manualShifts) addParts(manualShiftEarningsParts(shift, settings), "manual");
   return stats;
 }
 
