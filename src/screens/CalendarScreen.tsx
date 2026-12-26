@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { BackIcon, ChevronDownIcon } from "../components/icons";
-import { crewPersonText } from "../lib/crews";
+import { crewPersonText, loadCrews, type Crew } from "../lib/crews";
 import { formatDuration, loadTrips, splitReportAt, tripRoute, type Trip } from "../lib/trips";
 import {
   formatMoney,
   loadEarnings,
+  manualShiftEarnings,
   monthKey,
   monthRange,
   normForMonth,
@@ -15,6 +16,13 @@ import {
   type EarningsSettings,
   type TripEarnings,
 } from "../lib/earnings";
+import {
+  emptyManualShift,
+  loadManualShifts,
+  saveManualShifts,
+  type ManualShift,
+  type PassengerLeg,
+} from "../lib/manualShifts";
 import TripEditor from "./TripEditor";
 
 type View = { kind: "calendar" } | { kind: "edit"; tripId: string };
@@ -38,6 +46,12 @@ function dayTrips(trips: Trip[], key: string): Trip[] {
   return trips
     .filter((t) => splitReportAt(t.start.reportAt).date === key)
     .sort((a, b) => splitReportAt(a.start.reportAt).time.localeCompare(splitReportAt(b.start.reportAt).time));
+}
+
+function dayManual(shifts: ManualShift[], key: string): ManualShift[] {
+  return shifts
+    .filter((s) => s.date === key)
+    .sort((a, b) => a.reportTime.localeCompare(b.reportTime));
 }
 
 function shiftTitle(trip: Trip): string {
@@ -143,7 +157,8 @@ function ShiftPayDetails({ e, earn }: { e: TripEarnings; earn: EarningsSettings 
       )}
       {e.passengerMinutes > 0 && (
         <p className="hint pay-hint">
-          Первые 12 ч работы считаются как поездная работа, остальное время — следование пассажиром. Время из раздела «Сдача» добавляется к пассажирским часам.
+          Первые 12 ч работы считаются как поездная работа, остальное время — следование пассажиром. Время
+          следования пассажиром добавляется к пассажирским часам.
         </p>
       )}
       <div className="pay-rows">
@@ -173,6 +188,129 @@ function shiftSubtitle(trip: Trip): string {
   return crew.join(" · ");
 }
 
+function ManualShiftForm({
+  initial,
+  isNew,
+  crews,
+  onSave,
+  onCancel,
+  onDelete,
+}: {
+  initial: ManualShift;
+  isNew: boolean;
+  crews: Crew[];
+  onSave: (shift: ManualShift) => void;
+  onCancel: () => void;
+  onDelete: () => void;
+}) {
+  const [shift, setShift] = useState<ManualShift>(initial);
+  const set = (patch: Partial<ManualShift>) => setShift((s) => ({ ...s, ...patch }));
+  const setLeg = (which: "passengerTo" | "passengerBack", patch: Partial<PassengerLeg>) =>
+    setShift((s) => ({ ...s, [which]: { ...s[which], ...patch } }));
+
+  const legFields = (
+    which: "passengerTo" | "passengerBack",
+    title: string,
+    prefix: string,
+  ) => (
+    <div className="field">
+      <span className="field-label">{title}</span>
+      <div className="grid-2">
+        <label className="field">
+          <span className="field-label">Отправление</span>
+          <input
+            type="time"
+            value={shift[which].departTime}
+            onChange={(e) => setLeg(which, { departTime: e.target.value })}
+            aria-label={`${prefix}: отправление`}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Прибытие</span>
+          <input
+            type="time"
+            value={shift[which].arriveTime}
+            onChange={(e) => setLeg(which, { arriveTime: e.target.value })}
+            aria-label={`${prefix}: прибытие`}
+          />
+        </label>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="manual-form">
+      <h4 className="manual-form-title">{isNew ? "Новая смена" : "Смена вручную"}</h4>
+      <label className="field">
+        <span className="field-label">Название смены</span>
+        <input
+          value={shift.title}
+          onChange={(e) => set({ title: e.target.value })}
+          placeholder="Например, Поездка туда"
+          maxLength={80}
+        />
+      </label>
+      <label className="field">
+        <span className="field-label">Локомотивная бригада</span>
+        <input
+          value={shift.crew}
+          onChange={(e) => set({ crew: e.target.value })}
+          placeholder="Например, ТЧМ Иванов, ТЧМП Петров"
+          maxLength={120}
+        />
+      </label>
+      {crews.length > 0 && (
+        <div className="chips">
+          {crews.map((c) => (
+            <button key={c.id} type="button" className="chip" onClick={() => set({ crew: c.name })}>
+              {c.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="grid-2">
+        <label className="field">
+          <span className="field-label">Время явки</span>
+          <input
+            type="time"
+            value={shift.reportTime}
+            onChange={(e) => set({ reportTime: e.target.value })}
+            aria-label="Время явки"
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Время сдачи</span>
+          <input
+            type="time"
+            value={shift.handoverTime}
+            onChange={(e) => set({ handoverTime: e.target.value })}
+            aria-label="Время сдачи"
+          />
+        </label>
+      </div>
+      {legFields("passengerTo", "Следование пассажиром: туда", "Туда")}
+      {legFields("passengerBack", "Следование пассажиром: обратно", "Обратно")}
+      <p className="hint">
+        Заработок по часам: первые 12 ч смены — поездная работа, всё свыше 12 ч и следование пассажиром — пассажиром.
+        Ночные и другие надбавки — из «Настроек» → «Заработок».
+      </p>
+      <div className="row-actions">
+        <button type="button" className="btn primary" onClick={() => onSave(shift)}>
+          Сохранить
+        </button>
+        <button type="button" className="btn secondary" onClick={onCancel}>
+          Отмена
+        </button>
+        {!isNew && (
+          <button type="button" className="btn danger" onClick={onDelete}>
+            Удалить
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function CalendarScreen({ onEditingChange }: { onEditingChange?: (editing: boolean) => void }) {
   const [view, setView] = useState<View>({ kind: "calendar" });
   const [trips, setTrips] = useState<Trip[]>(() => loadTrips());
@@ -184,6 +322,28 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
   const [selected, setSelected] = useState(() => dateKey(new Date()));
   const [openPay, setOpenPay] = useState<Record<string, boolean>>({});
   const togglePay = (id: string) => setOpenPay((prev) => ({ ...prev, [id]: !prev[id] }));
+  const [manualShifts, setManualShifts] = useState<ManualShift[]>(() => loadManualShifts());
+  const [editingShift, setEditingShift] = useState<ManualShift | null>(null);
+  const [crews] = useState<Crew[]>(() => loadCrews());
+
+  const updateManual = (next: ManualShift[]) => {
+    setManualShifts(next);
+    saveManualShifts(next);
+  };
+
+  const saveShift = (shift: ManualShift) => {
+    const exists = manualShifts.some((s) => s.id === shift.id);
+    updateManual(
+      exists ? manualShifts.map((s) => (s.id === shift.id ? shift : s)) : [...manualShifts, shift],
+    );
+    setEditingShift(null);
+  };
+
+  const removeShift = (id: string) => {
+    if (!window.confirm("Удалить эту смену?")) return;
+    updateManual(manualShifts.filter((s) => s.id !== id));
+    setEditingShift(null);
+  };
 
   useEffect(() => {
     onEditingChange?.(view.kind === "edit");
@@ -196,17 +356,15 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
 
-  const byDay = useMemo(() => {
-    const map = new Map<string, Trip[]>();
-    for (const trip of trips) {
-      const date = splitReportAt(trip.start.reportAt).date;
-      if (!date) continue;
-      const list = map.get(date);
-      if (list) list.push(trip);
-      else map.set(date, [trip]);
-    }
+  const dayCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    const add = (date: string) => {
+      if (date) map.set(date, (map.get(date) ?? 0) + 1);
+    };
+    for (const trip of trips) add(splitReportAt(trip.start.reportAt).date);
+    for (const shift of manualShifts) add(shift.date);
     return map;
-  }, [trips]);
+  }, [trips, manualShifts]);
 
   const cells = useMemo(() => {
     const first = new Date(year, month, 1);
@@ -223,12 +381,26 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
     ? selected
     : capitalize(selectedDate.toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
   const selectedShifts = useMemo(() => dayTrips(trips, selected), [trips, selected]);
+  const selectedManual = useMemo(() => dayManual(manualShifts, selected), [manualShifts, selected]);
+  const dayItems = useMemo(() => {
+    const items: (
+      | { kind: "trip"; time: string; trip: Trip }
+      | { kind: "manual"; time: string; shift: ManualShift }
+    )[] = [
+      ...selectedShifts.map((trip) => ({ kind: "trip" as const, time: splitReportAt(trip.start.reportAt).time, trip })),
+      ...selectedManual.map((shift) => ({ kind: "manual" as const, time: shift.reportTime, shift })),
+    ];
+    return items.sort((a, b) => a.time.localeCompare(b.time));
+  }, [selectedShifts, selectedManual]);
   const monthTitle = capitalize(cursor.toLocaleDateString("ru-RU", { month: "long", year: "numeric" }));
   const monthStats = useMemo(() => {
     const range = monthRange(year, month);
-    return periodStats(trips, earn, range.from, range.to);
-  }, [trips, earn, year, month]);
-  const dayStats = useMemo(() => periodStats(selectedShifts, earn), [selectedShifts, earn]);
+    return periodStats(trips, earn, range.from, range.to, manualShifts);
+  }, [trips, earn, year, month, manualShifts]);
+  const dayStats = useMemo(
+    () => periodStats(selectedShifts, earn, undefined, undefined, selectedManual),
+    [selectedShifts, earn, selectedManual],
+  );
   const monthNorm = normForMonth(earn, year, month);
   const monthDiff = monthStats.minutes - monthNorm * 60;
   const setMonthNorm = (hours: number) => {
@@ -248,6 +420,7 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
 
   const selectDay = (d: Date, inMonth: boolean) => {
     setSelected(dateKey(d));
+    setEditingShift(null);
     if (!inMonth) setCursor(new Date(d.getFullYear(), d.getMonth(), 1));
   };
 
@@ -292,7 +465,7 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
             </div>
           ))}
           {cells.map(({ date, key, inMonth }) => {
-            const shifts = byDay.get(key) ?? [];
+            const shiftCount = dayCounts.get(key) ?? 0;
             const isToday = key === todayKey;
             const isSelected = key === selected;
             const classes = [
@@ -312,13 +485,13 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
                 aria-pressed={isSelected}
                 aria-current={isToday ? "date" : undefined}
                 aria-label={`${date.toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" })}${
-                  shifts.length > 0 ? `, смен: ${shifts.length}` : ""
+                  shiftCount > 0 ? `, смен: ${shiftCount}` : ""
                 }`}
               >
                 <span>{date.getDate()}</span>
                 <span className="cal-dots" aria-hidden="true">
-                  {shifts.slice(0, 3).map((t, i) => (
-                    <span key={t.id || i} className="cal-dot" />
+                  {Array.from({ length: Math.min(3, shiftCount) }).map((_, i) => (
+                    <span key={i} className="cal-dot" />
                   ))}
                 </span>
               </button>
@@ -330,7 +503,7 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
           <button type="button" className="btn secondary cal-today" onClick={goToday}>
             Сегодня
           </button>
-          <span className="muted small">Смены переносятся из поездок по дате явки.</span>
+          <span className="muted small">Смены из поездок и ручные смены по дате явки.</span>
         </div>
 
         <div className="cal-summary">
@@ -363,38 +536,92 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
       <div className="card cal-day-card">
         <div className="cal-day-head">
           <h3>Смены</h3>
-          <span className="muted small">{selectedShifts.length}</span>
+          <div className="cal-day-head-actions">
+            <span className="muted small">{dayItems.length}</span>
+            <button
+              type="button"
+              className="btn secondary cal-add-shift"
+              onClick={() => setEditingShift(emptyManualShift(selected))}
+            >
+              + Смена
+            </button>
+          </div>
         </div>
         <p className="cal-day-title">{selectedTitle}</p>
-        {selectedShifts.length > 0 && (
+        {dayItems.length > 0 && (
           <div className="cal-day-total">
             <span>{formatDuration(Math.round(dayStats.minutes))}</span>
             <span>{formatMoney(dayStats.total)}</span>
           </div>
         )}
-        {selectedShifts.length === 0 ? (
+        {dayItems.length === 0 ? (
           <p className="muted small cal-empty">На этот день смен нет.</p>
         ) : (
           <ul className="cal-shifts">
-            {selectedShifts.map((trip) => {
-              const startTime = splitReportAt(trip.start.reportAt).time;
-              const endTime = splitReportAt(trip.surrender.handoverAt).time;
-              const time = startTime && endTime ? `${startTime}-${endTime}` : startTime;
-              const sub = shiftSubtitle(trip);
-              const route = tripRoute(trip);
-              const e = tripEarnings(trip, earn);
-              const payOpen = !!openPay[trip.id];
+            {dayItems.map((item) => {
+              if (item.kind === "trip") {
+                const trip = item.trip;
+                const startTime = splitReportAt(trip.start.reportAt).time;
+                const endTime = splitReportAt(trip.surrender.handoverAt).time;
+                const time = startTime && endTime ? `${startTime}-${endTime}` : startTime;
+                const sub = shiftSubtitle(trip);
+                const route = tripRoute(trip);
+                const e = tripEarnings(trip, earn);
+                const payOpen = !!openPay[trip.id];
+                return (
+                  <li key={trip.id} className="shift-item">
+                    <div className="shift-row">
+                      <button type="button" className="shift-btn" onClick={() => openEditor(trip.id)}>
+                        <span className="shift-time" title={startTime && endTime ? `Явка ${startTime}, сдача ${endTime}` : undefined}>
+                          {time || "—"}
+                        </span>
+                        <span className="shift-main">
+                          <strong>{shiftTitle(trip)}</strong>
+                          {route && <span className="shift-route">{route}</span>}
+                          <span className="muted small">{sub || "Бригада не указана"}</span>
+                          <span className="shift-pay small">
+                            {e
+                              ? `${formatDuration(e.minutes)} · ${formatMoney(e.total)}${
+                                  e.passengerMinutes > 0 ? " · есть следование пассажиром" : ""
+                                }`
+                              : "Время работы не заполнено"}
+                          </span>
+                        </span>
+                        <span className="shift-arrow" aria-hidden="true">
+                          <ChevronDownIcon size={18} />
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn secondary shift-pay-btn"
+                        onClick={() => togglePay(trip.id)}
+                        aria-expanded={payOpen}
+                        disabled={!e}
+                      >
+                        Доход
+                      </button>
+                    </div>
+                    {payOpen && e && <ShiftPayDetails e={e} earn={earn} />}
+                  </li>
+                );
+              }
+              const shift = item.shift;
+              const time =
+                shift.reportTime && shift.handoverTime
+                  ? `${shift.reportTime}-${shift.handoverTime}`
+                  : shift.reportTime || shift.handoverTime;
+              const e = manualShiftEarnings(shift, earn);
+              const payOpen = !!openPay[shift.id];
               return (
-                <li key={trip.id} className="shift-item">
+                <li key={shift.id} className="shift-item manual-shift">
                   <div className="shift-row">
-                    <button type="button" className="shift-btn" onClick={() => openEditor(trip.id)}>
-                      <span className="shift-time" title={startTime && endTime ? `Явка ${startTime}, сдача ${endTime}` : undefined}>
+                    <button type="button" className="shift-btn" onClick={() => setEditingShift(shift)}>
+                      <span className="shift-time" title={time ? `Явка ${shift.reportTime}, сдача ${shift.handoverTime}` : undefined}>
                         {time || "—"}
                       </span>
                       <span className="shift-main">
-                        <strong>{shiftTitle(trip)}</strong>
-                        {route && <span className="shift-route">{route}</span>}
-                        <span className="muted small">{sub || "Бригада не указана"}</span>
+                        <strong>{shift.title.trim() || "Смена вручную"}</strong>
+                        <span className="muted small">{shift.crew.trim() || "Бригада не указана"}</span>
                         <span className="shift-pay small">
                           {e
                             ? `${formatDuration(e.minutes)} · ${formatMoney(e.total)}${
@@ -410,7 +637,7 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
                     <button
                       type="button"
                       className="btn secondary shift-pay-btn"
-                      onClick={() => togglePay(trip.id)}
+                      onClick={() => togglePay(shift.id)}
                       aria-expanded={payOpen}
                       disabled={!e}
                     >
@@ -422,6 +649,20 @@ export default function CalendarScreen({ onEditingChange }: { onEditingChange?: 
               );
             })}
           </ul>
+        )}
+        {editingShift && (
+          <ManualShiftForm
+            key={editingShift.id}
+            initial={editingShift}
+            isNew={!manualShifts.some((s) => s.id === editingShift.id)}
+            crews={crews}
+            onSave={saveShift}
+            onCancel={() => setEditingShift(null)}
+            onDelete={() => removeShift(editingShift.id)}
+          />
+        )}
+        {!editingShift && (
+          <p className="hint">Ручная смена — краткий режим: явка, сдача, следование пассажиром, название и бригада. Заработок считается по часам.</p>
         )}
       </div>
     </section>

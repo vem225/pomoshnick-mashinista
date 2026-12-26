@@ -1,5 +1,6 @@
 import { loadData, saveData } from "./storage";
-import { dwellMinutes, splitReportAt, workedMinutes, type Trip } from "./trips";
+import { dwellMinutes, pairDuration, splitReportAt, workedMinutes, type Trip } from "./trips";
+import type { ManualShift, PassengerLeg } from "./manualShifts";
 
 /** Настройки заработка: ставка, надбавки, пороги и нормы часов. */
 export type EarningsSettings = {
@@ -173,6 +174,51 @@ export function tripEarnings(trip: Trip, settings: EarningsSettings): TripEarnin
   };
 }
 
+/** Минуты следования пассажиром по одному напрaвлению (туда или обратно). */
+function legMinutes(leg: PassengerLeg): number {
+  return pairDuration(leg.departTime, leg.arriveTime) ?? 0;
+}
+
+/** Заработок за ручную смену из календаря. Та же логика: свыше 12 ч смены — следование пассажиром. */
+export function manualShiftEarnings(shift: ManualShift, settings: EarningsSettings): TripEarnings | null {
+  const worked = pairDuration(shift.reportTime, shift.handoverTime);
+  if (worked === null || worked <= 0) return null;
+  const rate = settings.hourlyRate;
+  const trainMinutes = Math.min(worked, MAX_TRAIN_HOURS * 60);
+  const passengerLeg = legMinutes(shift.passengerTo) + legMinutes(shift.passengerBack);
+  const passengerMinutes = worked - trainMinutes + passengerLeg;
+  const totalMinutes = trainMinutes + passengerMinutes;
+  const trainHours = trainMinutes / 60;
+  const passengerHours = passengerMinutes / 60;
+
+  let nightMin = 0;
+  const start = new Date(`${shift.date}T${shift.reportTime}:00`);
+  if (!Number.isNaN(start.getTime())) {
+    const end = new Date(start.getTime() + worked * 60000);
+    nightMin = Math.min(nightMinutes(start, end), trainMinutes);
+  }
+
+  const base = rate * (trainHours + passengerHours);
+  const night = rate * (settings.nightPercent / 100) * (nightMin / 60);
+
+  return {
+    minutes: totalMinutes,
+    trainMinutes,
+    passengerMinutes,
+    nightMinutes: nightMin,
+    singleLoco: false,
+    heavy: false,
+    extended: false,
+    base,
+    night,
+    singleLocoPay: 0,
+    hazard: 0,
+    extendedPay: 0,
+    heavyPay: 0,
+    total: base + night,
+  };
+}
+
 export type EarningsStats = {
   shifts: number;
   minutes: number;
@@ -205,8 +251,29 @@ function emptyStats(): EarningsStats {
   };
 }
 
+function addStats(stats: EarningsStats, e: TripEarnings): void {
+  stats.shifts += 1;
+  stats.minutes += e.minutes;
+  stats.trainMinutes += e.trainMinutes;
+  stats.passengerMinutes += e.passengerMinutes;
+  stats.nightMinutes += e.nightMinutes;
+  stats.base += e.base;
+  stats.night += e.night;
+  stats.singleLocoPay += e.singleLocoPay;
+  stats.hazard += e.hazard;
+  stats.extendedPay += e.extendedPay;
+  stats.heavyPay += e.heavyPay;
+  stats.total += e.total;
+}
+
 /** Статистика за период по дате явки: from и to — YYYY-MM-DD, включительно. */
-export function periodStats(trips: Trip[], settings: EarningsSettings, from?: string, to?: string): EarningsStats {
+export function periodStats(
+  trips: Trip[],
+  settings: EarningsSettings,
+  from?: string,
+  to?: string,
+  manualShifts: ManualShift[] = [],
+): EarningsStats {
   const stats = emptyStats();
   for (const trip of trips) {
     const date = splitReportAt(trip.start.reportAt).date;
@@ -214,19 +281,14 @@ export function periodStats(trips: Trip[], settings: EarningsSettings, from?: st
     if (from && date < from) continue;
     if (to && date > to) continue;
     const e = tripEarnings(trip, settings);
-    if (!e) continue;
-    stats.shifts += 1;
-    stats.minutes += e.minutes;
-    stats.trainMinutes += e.trainMinutes;
-    stats.passengerMinutes += e.passengerMinutes;
-    stats.nightMinutes += e.nightMinutes;
-    stats.base += e.base;
-    stats.night += e.night;
-    stats.singleLocoPay += e.singleLocoPay;
-    stats.hazard += e.hazard;
-    stats.extendedPay += e.extendedPay;
-    stats.heavyPay += e.heavyPay;
-    stats.total += e.total;
+    if (e) addStats(stats, e);
+  }
+  for (const shift of manualShifts) {
+    if (!shift.date) continue;
+    if (from && shift.date < from) continue;
+    if (to && shift.date > to) continue;
+    const e = manualShiftEarnings(shift, settings);
+    if (e) addStats(stats, e);
   }
   return stats;
 }

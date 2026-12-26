@@ -601,7 +601,8 @@ function toMinutes(time: string): number | null {
   return h * 60 + min;
 }
 
-function pairDuration(start: string, end: string): number | null {
+/** Минуты между двумя значениями HH:MM. Если конец раньше начала — через полночь. */
+export function pairDuration(start: string, end: string): number | null {
   const s = toMinutes(start);
   const e = toMinutes(end);
   if (s === null || e === null) return null;

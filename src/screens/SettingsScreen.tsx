@@ -21,6 +21,7 @@ import {
   type EarningsSettings,
 } from "../lib/earnings";
 import { loadNotes } from "../lib/notes";
+import { loadManualShifts } from "../lib/manualShifts";
 import CloudBackupCard from "../components/CloudBackupCard";
 import { APP_VERSION, checkForUpdate, loadUpdatePrefs, openExternal, saveUpdatePrefs } from "../lib/updates";
 import { crewPersonText, createCrew, loadCrews, saveCrews, type Crew } from "../lib/crews";
@@ -34,6 +35,7 @@ type Props = {
 export default function SettingsScreen({ appearance, onChange }: Props) {
   const kb = (usedBytes() / 1024).toFixed(1);
   const trips = useMemo(() => loadTrips(), []);
+  const manualShifts = useMemo(() => loadManualShifts(), []);
   const tripsCount = trips.length;
   const notesCount = useMemo(() => loadNotes().length, []);
 
@@ -47,7 +49,7 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
   const thisMonth = monthRange(now.getFullYear(), now.getMonth());
   const [from, setFrom] = useState(thisMonth.from);
   const [to, setTo] = useState(thisMonth.to);
-  const stats = useMemo(() => periodStats(trips, earn, from, to), [trips, earn, from, to]);
+  const stats = useMemo(() => periodStats(trips, earn, from, to, manualShifts), [trips, earn, from, to, manualShifts]);
   const sameMonth = /^\d{4}-\d{2}/.test(from) && from.slice(0, 7) === to.slice(0, 7) && from <= to;
   const periodNorm = sameMonth ? normForMonth(earn, Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1) : earn.monthlyNorm;
   const normDiff = stats.minutes - periodNorm * 60;
