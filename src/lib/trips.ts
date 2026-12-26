@@ -93,6 +93,7 @@ export type TripWork = {
   trainNumber: string; // номер поезда
   stretchFrom: string; // станция отправления перегона
   stretchTo: string; // станция назначения перегона
+  routeVia: string; // id пути (через что едем), например «voskresensk»
   stops: TripStop[]; // остановки в пути
   speedLimits: string; // ограничения скорости (заметка)
   speedLimitsMarks: HighlightMark[]; // цветовые выделения в ограничениях скорости
@@ -370,6 +371,7 @@ function normalizeWork(value: unknown): TripWork {
     trainNumber: text(w.trainNumber),
     stretchFrom: text(w.stretchFrom),
     stretchTo: text(w.stretchTo),
+    routeVia: text(w.routeVia),
     stops,
     speedLimits,
     speedLimitsMarks: marks(w.speedLimitsMarks, speedLimits.length),
@@ -477,6 +479,7 @@ export function createEmptyTrip(id: string = newId()): Trip {
       trainNumber: "",
       stretchFrom: "",
       stretchTo: "",
+      routeVia: "",
       stops: [],
       speedLimits: "",
       speedLimitsMarks: [],

@@ -63,7 +63,7 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
   const kb = (usedBytes() / 1024).toFixed(1);
   const trips = useMemo(() => loadTrips(), []);
   const tripsCount = trips.length;
-  const notesCount = loadNotes().length;
+  const notesCount = useMemo(() => loadNotes().length, []);
 
   const [earn, setEarn] = useState<EarningsSettings>(() => loadEarnings());
   const updateEarn = (patch: Partial<EarningsSettings>) => {

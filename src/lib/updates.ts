@@ -106,10 +106,14 @@ export async function checkForUpdate(): Promise<CheckResult> {
 
 /** Открыть ссылку в браузере. В приложении Android — через системный браузер. */
 export async function openExternal(url: string): Promise<void> {
-  if (isTauri()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("open_external_url", { url });
-    return;
+  try {
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_external_url", { url });
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  } catch {
+    // Ссылка не открылась — приложение продолжает работать.
   }
-  window.open(url, "_blank", "noopener,noreferrer");
 }

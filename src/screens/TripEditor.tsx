@@ -29,6 +29,7 @@ import { HISTORY_LIMIT, loadTripHistory, removeTripHistory, saveTripHistory, typ
 import { formatMoney, loadEarnings, tripEarnings } from "../lib/earnings";
 import { newId } from "../lib/storage";
 import { DRIVER_ROLES, loadDriverProfile } from "../lib/settings";
+import { SHOULDERS, findShoulder, formatKm } from "../lib/routes";
 import { SandTab } from "./SandTab";
 
 type Commit = (updater: (trip: Trip) => Trip, key: string) => void;
@@ -1006,6 +1007,127 @@ const WORK_SUBS: { id: WorkSub; label: string }[] = [
   { id: "remarks", label: "Замечания" },
 ];
 
+function StretchSection({
+  work,
+  setW,
+}: {
+  work: TripWork;
+  setW: (patch: Partial<TripWork>, key: string) => void;
+}) {
+  const shoulder = findShoulder(work.stretchFrom, work.stretchTo);
+  const variant = shoulder ? shoulder.variants.find((v) => v.id === work.routeVia) ?? null : null;
+
+  const pickShoulder = (id: string) => {
+    const next = SHOULDERS.find((s) => s.id === id);
+    if (!next || shoulder?.id === next.id) return;
+    // Новое плечо — путь ещё не выбран, спрашиваем «через что».
+    setW({ stretchFrom: next.from, stretchTo: next.to, routeVia: "" }, "shoulder");
+  };
+
+  return (
+    <div className="card form">
+      <h3>Перегон</h3>
+      <label className="field">
+        <span className="field-label">Плечо</span>
+        <select
+          value={shoulder?.id ?? ""}
+          onChange={(e) => pickShoulder(e.target.value)}
+          aria-label="Плечо"
+        >
+          <option value="">Не выбрано</option>
+          {SHOULDERS.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.from} — {s.to}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="grid-2">
+        <label className="field">
+          <span className="field-label">Станция отправления</span>
+          <input
+            value={work.stretchFrom}
+            onChange={(e) => setW({ stretchFrom: e.target.value }, "stretchFrom")}
+            placeholder="Например, Рыбное"
+            maxLength={80}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Станция назначения</span>
+          <input
+            value={work.stretchTo}
+            onChange={(e) => setW({ stretchTo: e.target.value }, "stretchTo")}
+            placeholder="Например, Бекасово"
+            maxLength={80}
+          />
+        </label>
+      </div>
+
+      {shoulder && (
+        <>
+          <div className="field">
+            <span className="field-label">Путь: через что поедете</span>
+            <div className="segments segments-wrap" role="group" aria-label="Путь: через что поедете">
+              {shoulder.variants.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  className={`segment ${work.routeVia === v.id ? "active" : ""}`}
+                  aria-pressed={work.routeVia === v.id}
+                  onClick={() => setW({ routeVia: work.routeVia === v.id ? "" : v.id }, "routeVia")}
+                >
+                  {v.title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!variant && (
+            <p className="hint">
+              Выберите, через что поедете: {shoulder.from} — {shoulder.to}. Ниже появятся все станции по пути и их
+              километры.
+            </p>
+          )}
+
+          {variant && variant.stations.length === 0 && (
+            <p className="hint">Станции для пути «{variant.title}» пока не заполнены.</p>
+          )}
+
+          {variant && variant.stations.length > 0 && (
+            <div className="field">
+              <span className="field-label">
+                Станции по пути · {variant.title.toLowerCase()} · {variant.stations.length}
+              </span>
+              <div className="route-stations" role="table" aria-label="Станции по пути и километры">
+                <div className="route-row route-head" role="row">
+                  <span role="columnheader">Станция</span>
+                  <span role="columnheader">Км от Москвы</span>
+                </div>
+                {variant.stations.map((s, i) => (
+                  <div className="route-row" role="row" key={`${s.name}-${i}`}>
+                    <span role="cell">{s.name}</span>
+                    <span role="cell" className="route-km">
+                      {formatKm(s.km)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="hint">Километраж указан от Москвы (Казанский вокзал).</p>
+            </div>
+          )}
+        </>
+      )}
+
+      {!shoulder && (
+        <p className="hint">
+          Перегон: {work.stretchFrom || "—"} — {work.stretchTo || "—"}. Выберите плечо из списка или впишите
+          станции вручную.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function WorkTab({ trip, commit }: TabProps) {
   const w = trip.work;
   const [sub, setSub] = useState<WorkSub>("train");
@@ -1137,32 +1259,7 @@ function WorkTab({ trip, commit }: TabProps) {
       )}
 
       {sub === "stretch" && (
-        <div className="card form">
-          <h3>Перегон</h3>
-          <div className="grid-2">
-            <label className="field">
-              <span className="field-label">Станция отправления</span>
-              <input
-                value={w.stretchFrom}
-                onChange={(e) => setW({ stretchFrom: e.target.value }, "stretchFrom")}
-                placeholder="Например, Рыбное"
-                maxLength={80}
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">Станция назначения</span>
-              <input
-                value={w.stretchTo}
-                onChange={(e) => setW({ stretchTo: e.target.value }, "stretchTo")}
-                placeholder="Например, Ожерелье"
-                maxLength={80}
-              />
-            </label>
-          </div>
-          <p className="hint">
-            Перегон: {w.stretchFrom || "—"} — {w.stretchTo || "—"}
-          </p>
-        </div>
+        <StretchSection work={w} setW={setW} />
       )}
 
       {sub === "stops" && (

@@ -18,6 +18,7 @@ import {
   type TripSand,
 } from "../lib/trips";
 import { removeTripHistory } from "../lib/tripHistory";
+import { findShoulder } from "../lib/routes";
 import { sectionName } from "./SandTab";
 
 function mark(value: Check | "warn"): string {
@@ -150,6 +151,15 @@ function TripReport({ trip }: { trip: Trip }) {
       </div>
 
       <div className="report-group">
+        <h4>Получение документов</h4>
+        <ReportRow label="Путь, на котором стоите" value={trip.documents.track || "—"} />
+        <ReportRow label="Станция отправления" value={trip.documents.station || "—"} />
+        <ReportRow label="Номер удостоверения помощника машиниста" value={trip.documents.licenseNumber || "—"} />
+        <ReportRow label="Съезжали с тормозных башмаков" value={mark(trip.documents.offShoes)} />
+        <ReportRow label="Брали локомотив на воздух" value={mark(trip.documents.onAir)} />
+      </div>
+
+      <div className="report-group">
         <h4>Поездная работа</h4>
         <ReportRow label="Откуда отправляемся" value={trip.work.departure || "—"} />
         <ReportRow label="Номер поезда" value={trip.work.trainNumber || "—"} />
@@ -168,6 +178,11 @@ function TripReport({ trip }: { trip: Trip }) {
               : "—"
           }
         />
+        {(() => {
+          const shoulder = findShoulder(trip.work.stretchFrom, trip.work.stretchTo);
+          const variant = shoulder?.variants.find((v) => v.id === trip.work.routeVia);
+          return variant ? <ReportRow label="Путь" value={variant.title} /> : null;
+        })()}
         {trip.work.stops.map((stop, i) => (
           <ReportRow
             key={stop.id || i}
