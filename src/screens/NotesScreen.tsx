@@ -15,36 +15,70 @@ function formatDateTime(iso: string): string {
   });
 }
 
+type Draft = { title: string; text: string; editingId: string | null };
+const DRAFT_KEY = "pmd:note-draft";
+
+function loadDraft(): Draft {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return { title: "", text: "", editingId: null };
+    const d = JSON.parse(raw) as Partial<Draft>;
+    return {
+      title: typeof d.title === "string" ? d.title : "",
+      text: typeof d.text === "string" ? d.text : "",
+      editingId: typeof d.editingId === "string" ? d.editingId : null,
+    };
+  } catch {
+    return { title: "", text: "", editingId: null };
+  }
+}
+
+function saveDraft(draft: Draft): void {
+  try {
+    if (!draft.title && !draft.text && !draft.editingId) localStorage.removeItem(DRAFT_KEY);
+    else localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // Черновик не сохранился — это не мешает работе.
+  }
+}
+
 export default function NotesScreen() {
   const [view, setView] = useState<"notes" | "kb">("notes");
   const [notes, setNotes] = useState<Note[]>(() => loadNotes());
-  const [title, setTitle] = useState("");
-  const [text, setText] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [initialDraft] = useState<Draft>(() => loadDraft());
+  const [title, setTitle] = useState(initialDraft.title);
+  const [text, setText] = useState(initialDraft.text);
+  const [editingId, setEditingId] = useState<string | null>(initialDraft.editingId);
 
   useEffect(() => {
-    saveNotes(notes);
-  }, [notes]);
+    saveDraft({ title, text, editingId });
+  }, [title, text, editingId]);
+
+  const updateNotes = (next: Note[]) => {
+    setNotes(next);
+    saveNotes(next);
+  };
 
   const resetForm = () => {
     setTitle("");
     setText("");
     setEditingId(null);
+    saveDraft({ title: "", text: "", editingId: null });
   };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() && !text.trim()) return;
-    if (editingId) {
-      setNotes((prev) =>
-        prev.map((n) =>
+    if (editingId && notes.some((n) => n.id === editingId)) {
+      updateNotes(
+        notes.map((n) =>
           n.id === editingId
             ? { ...n, title: title.trim() || "Без заголовка", text: text.trim(), updatedAt: new Date().toISOString() }
             : n,
         ),
       );
     } else {
-      setNotes((prev) => [createNote(title || "Без заголовка", text), ...prev]);
+      updateNotes([createNote(title || "Без заголовка", text), ...notes]);
     }
     resetForm();
   };
@@ -59,7 +93,7 @@ export default function NotesScreen() {
   const remove = (note: Note) => {
     if (!window.confirm(`Удалить заметку «${note.title}»? Это действие нельзя отменить.`)) return;
     if (editingId === note.id) resetForm();
-    setNotes((prev) => prev.filter((n) => n.id !== note.id));
+    updateNotes(notes.filter((n) => n.id !== note.id));
   };
 
   return (

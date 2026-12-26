@@ -31,7 +31,7 @@ export default class ErrorBoundary extends Component<Props, State> {
           <div className="card empty">
             <h2>Что-то пошло не так</h2>
             <p className="muted">
-              Интерфейс столкнулся с ошибкой. Данные на устройстве не потеряны — они сохранены в памяти приложения.
+              Интерфейс столкнулся с ошибкой. Данные на устройстве не потеряны — они сохранены на устройстве.
               Нажмите кнопку, чтобы открыть приложение заново.
             </p>
             <button type="button" className="btn primary" onClick={() => window.location.reload()}>

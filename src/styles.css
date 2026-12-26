@@ -667,6 +667,23 @@ textarea {
   gap: 0.65rem;
 }
 
+.btn.trip-recent {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.85rem;
+  white-space: normal;
+}
+
+.list-cards .btn.trip-recent + .btn.trip-recent,
+.list-cards li + li .btn.trip-recent {
+  margin-top: 0.5rem;
+}
+
 .row-actions {
   display: flex;
   flex-wrap: wrap;

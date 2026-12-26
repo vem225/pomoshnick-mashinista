@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BackIcon, ChevronDownIcon } from "../components/icons";
 import { crewPersonText, loadCrews, type Crew } from "../lib/crews";
-import { formatDuration, loadTrips, splitReportAt, tripRoute, type Trip } from "../lib/trips";
+import { formatDuration, loadTrips, pairDuration, splitReportAt, tripRoute, type Trip } from "../lib/trips";
 import {
   formatMoney,
   loadEarnings,
@@ -205,6 +205,9 @@ function ManualShiftForm({
 }) {
   const [shift, setShift] = useState<ManualShift>(initial);
   const set = (patch: Partial<ManualShift>) => setShift((s) => ({ ...s, ...patch }));
+  const duration = pairDuration(shift.reportTime, shift.handoverTime);
+  const timesFilled = shift.reportTime !== "" && shift.handoverTime !== "";
+  const timesOk = timesFilled && duration !== null && duration > 0;
   const setLeg = (which: "passengerTo" | "passengerBack", patch: Partial<PassengerLeg>) =>
     setShift((s) => ({ ...s, [which]: { ...s[which], ...patch } }));
 
@@ -294,8 +297,17 @@ function ManualShiftForm({
         Заработок по часам: первые 12 ч смены — поездная работа, всё свыше 12 ч и следование пассажиром — пассажиром.
         Ночные и другие надбавки — из «Настроек» → «Заработок».
       </p>
+      {timesOk && duration !== null ? (
+        <p className="hint">Длительность смены: {formatDuration(duration)}.</p>
+      ) : (
+        <p className="hint">
+          {timesFilled
+            ? "Время сдачи совпадает с временем явки. Проверьте время."
+            : "Укажите время явки и время сдачи, чтобы сохранить смену и посчитать заработок."}
+        </p>
+      )}
       <div className="row-actions">
-        <button type="button" className="btn primary" onClick={() => onSave(shift)}>
+        <button type="button" className="btn primary" onClick={() => onSave(shift)} disabled={!timesOk}>
           Сохранить
         </button>
         <button type="button" className="btn secondary" onClick={onCancel}>

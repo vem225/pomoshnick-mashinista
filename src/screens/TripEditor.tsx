@@ -7,11 +7,13 @@ import {
   EXTRA_LABELS,
   createNewTrip,
   dwellMinutes,
+  formatDuration,
   formatReportAt,
   isTripEmpty,
   loadTrips,
   saveTrips,
   meterFields,
+  workedMinutes,
   type Check,
   type CrewPerson,
   type MeterValues,
@@ -61,8 +63,14 @@ export default function TripEditor({
   onBack: () => void;
   onSwitch: (tripId: string) => void;
 }) {
-  const [trip, setTrip] = useState<Trip>(() => loadTrips().find((t) => t.id === tripId) ?? createNewTrip(tripId));
+  const [initial] = useState(() => {
+    const found = loadTrips().find((t) => t.id === tripId);
+    return { trip: found ?? createNewTrip(tripId), existed: found !== undefined };
+  });
+  const [trip, setTrip] = useState<Trip>(initial.trip);
   const [history, setHistory] = useState<TripHistory>(() => loadTripHistory()[tripId] ?? { past: [], future: [] });
+  /** Поездка уже была сохранена до открытия: не удаляем её, даже если все поля очистили. */
+  const existedRef = useRef(initial.existed);
   const [tab, setTab] = useState<TabId>("start");
   const tabsRef = useRef<HTMLDivElement>(null);
   const [arrows, setArrows] = useState({ left: false, right: false });
@@ -182,7 +190,7 @@ export default function TripEditor({
   const goBack = () => {
     // Пустую поездку не держим в истории. Пустую пару к ней тоже убираем.
     const cur = tripRef.current;
-    if (isTripEmpty(cur)) {
+    if (!existedRef.current && isTripEmpty(cur)) {
       let all = loadTrips().filter((t) => t.id !== tripId);
       removeTripHistory(tripId);
       if (cur.pairId) {
@@ -1446,6 +1454,25 @@ function SurrenderTab({ trip, commit }: TabProps) {
             {formatReportAt(trip.start.reportAt) || "Не заполнено"}
           </div>
         </div>
+        {workedMinutes(trip) !== null && (
+          <div className="field">
+            <span className="field-label">Отработано за смену</span>
+            <div className="readonly-value" aria-label="Отработано за смену">
+              {formatDuration(workedMinutes(trip) ?? null)}
+            </div>
+          </div>
+        )}
+        {(() => {
+          const start = new Date(trip.start.reportAt);
+          const end = new Date(s.handoverAt);
+          if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+          if (end.getTime() > start.getTime()) return null;
+          return (
+            <p className="cloud-msg err" role="alert">
+              Время сдачи раньше времени явки. Проверьте дату и время сдачи.
+            </p>
+          );
+        })()}
       </div>
 
       <div className="card form">

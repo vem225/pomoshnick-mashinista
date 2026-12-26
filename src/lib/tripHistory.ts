@@ -10,7 +10,7 @@ export type TripHistory = {
 export type TripHistoryMap = Record<string, TripHistory>;
 
 const KEY = "tripHistory";
-export const HISTORY_LIMIT = 30;
+export const HISTORY_LIMIT = 10;
 
 export function loadTripHistory(): TripHistoryMap {
   const raw = loadData<unknown>(KEY, {});
@@ -19,8 +19,8 @@ export function loadTripHistory(): TripHistoryMap {
   for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
     const e = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
     map[id] = {
-      past: Array.isArray(e.past) ? e.past.map(normalizeTrip) : [],
-      future: Array.isArray(e.future) ? e.future.map(normalizeTrip) : [],
+      past: Array.isArray(e.past) ? e.past.slice(-HISTORY_LIMIT).map(normalizeTrip) : [],
+      future: Array.isArray(e.future) ? e.future.slice(0, HISTORY_LIMIT).map(normalizeTrip) : [],
     };
   }
   return map;

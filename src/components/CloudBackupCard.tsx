@@ -5,7 +5,6 @@ import {
   formatSaved,
   getAccount,
   getLastBackup,
-  getSignInLog,
   getSyncState,
   isSignedIn,
   restoreFromCloud,
@@ -35,22 +34,18 @@ export default function CloudBackupCard() {
   const [msg, setMsg] = useState<Msg | null>(null);
   const [pending, setPending] = useState<{ backup: Backup; info: BackupInfo; file: CloudFile } | null>(null);
   const [lastSaved, setLastSaved] = useState(() => getLastBackup());
-  const [logLines, setLogLines] = useState<string[]>(() => getSignInLog());
 
   const refresh = () => {
     setAccount(getAccount());
     setSync(getSyncState());
     setLastSaved(getLastBackup());
-    setLogLines(getSignInLog());
   };
 
   useEffect(() => {
     const onUpdate = () => refresh();
     window.addEventListener("pm:cloud-session", onUpdate);
-    window.addEventListener("pm:cloud-log", onUpdate);
     return () => {
       window.removeEventListener("pm:cloud-session", onUpdate);
-      window.removeEventListener("pm:cloud-log", onUpdate);
     };
   }, []);
 
@@ -242,15 +237,6 @@ export default function CloudBackupCard() {
         >
           {msg.text}
         </p>
-      )}
-
-      {logLines.length > 0 && (
-        <details className="cloud-log">
-          <summary className="muted">Журнал входа</summary>
-          <pre style={{ whiteSpace: "pre-wrap", fontSize: 12, opacity: 0.8, margin: "8px 0 0" }}>
-            {logLines.join("\n")}
-          </pre>
-        </details>
       )}
     </div>
   );
