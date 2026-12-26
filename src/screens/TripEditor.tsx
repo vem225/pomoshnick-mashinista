@@ -5,7 +5,7 @@ import { BackIcon, CrossIcon, PlusIcon, RedoIcon, UndoIcon } from "../components
 import { createCrew, loadCrews, saveCrews, type Crew } from "../lib/crews";
 import {
   EXTRA_LABELS,
-  createEmptyTrip,
+  createNewTrip,
   dwellMinutes,
   formatReportAt,
   isTripEmpty,
@@ -61,7 +61,7 @@ export default function TripEditor({
   onBack: () => void;
   onSwitch: (tripId: string) => void;
 }) {
-  const [trip, setTrip] = useState<Trip>(() => loadTrips().find((t) => t.id === tripId) ?? createEmptyTrip(tripId));
+  const [trip, setTrip] = useState<Trip>(() => loadTrips().find((t) => t.id === tripId) ?? createNewTrip(tripId));
   const [history, setHistory] = useState<TripHistory>(() => loadTripHistory()[tripId] ?? { past: [], future: [] });
   const [tab, setTab] = useState<TabId>("start");
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -111,7 +111,7 @@ export default function TripEditor({
       onSwitch(target.id);
       return;
     }
-    const next = { ...createEmptyTrip(), direction: dir, pairId };
+    const next = { ...createNewTrip(), direction: dir, pairId };
     saveTrips([next, ...all]);
     onSwitch(next.id);
   };

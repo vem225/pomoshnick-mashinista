@@ -1,4 +1,5 @@
 import { loadData, newId, saveData } from "./storage";
+import { loadDriverProfile } from "./settings";
 
 export type Check = "ok" | "bad" | null;
 
@@ -431,6 +432,21 @@ function person(value: unknown): CrewPerson {
 }
 
 export function createEmptyTrip(id: string = newId()): Trip {
+  return buildEmptyTrip(id);
+}
+
+/** Новая поездка: своя должность, фамилия и табельный из «Настроек» уже стоят в бригаде. */
+export function createNewTrip(id: string = newId()): Trip {
+  const trip = buildEmptyTrip(id);
+  const profile = loadDriverProfile();
+  const me: CrewPerson = { name: profile.name.trim(), tab: profile.tab.trim() };
+  if (!me.name && !me.tab) return trip;
+  const crew: TripCrew =
+    profile.role === "tchmp" ? { ...trip.start.crew, tchmp: me } : { ...trip.start.crew, tchm: me };
+  return { ...trip, start: { ...trip.start, crew } };
+}
+
+function buildEmptyTrip(id: string = newId()): Trip {
   const now = new Date().toISOString();
   return {
     id,
@@ -590,7 +606,9 @@ export function isTripEmpty(trip: Trip): boolean {
       t.sandSurrender,
       t.surrender,
     ]);
-  return data(trip) === data(base);
+  const text = data(trip);
+  // Поездка только с подставленной из настроек бригадой тоже считается пустой.
+  return text === data(base) || text === data(createNewTrip(trip.id));
 }
 
 function toMinutes(time: string): number | null {
