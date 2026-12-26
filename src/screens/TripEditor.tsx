@@ -903,6 +903,8 @@ function DocumentsTab({ trip, commit }: TabProps) {
     })),
   ];
   const myRole = DRIVER_ROLES.find((r) => r.id === profile.role)?.label ?? "";
+  // Станция отправления берётся из «Поездной работы»: откуда отправляемся или станция отправления перегона.
+  const autoStation = (trip.work.departure || trip.work.stretchFrom).trim();
 
   return (
     <div className="stack">
@@ -952,14 +954,15 @@ function DocumentsTab({ trip, commit }: TabProps) {
         <label className="field">
           <span className="field-label">Станция отправления</span>
           <input
-            value={d.station || profile.station}
+            value={d.station || autoStation}
             onChange={(e) => setD({ station: e.target.value }, "station")}
             placeholder="Например, Рыбное"
             maxLength={80}
           />
+          <p className="hint">Подставляется из «Поездной работы»: «Откуда отправляемся» или станция отправления перегона. Здесь можно поправить для этой поездки.</p>
         </label>
         <label className="field">
-          <span className="field-label">Номер удостоверения помощника машиниста</span>
+          <span className="field-label">Номер удостоверения</span>
           <input
             value={d.licenseNumber || profile.licenseNumber}
             onChange={(e) => setD({ licenseNumber: e.target.value }, "licenseNumber")}
@@ -968,7 +971,7 @@ function DocumentsTab({ trip, commit }: TabProps) {
           />
         </label>
         <p className="hint">
-          По умолчанию подставляются станция и удостоверение из «Настроек». Здесь их можно поменять для этой поездки.
+          По умолчанию подставляется номер удостоверения из «Настроек». Здесь его можно поменять для этой поездки.
         </p>
       </div>
 

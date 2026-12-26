@@ -19,6 +19,7 @@ import {
 } from "../lib/trips";
 import { removeTripHistory } from "../lib/tripHistory";
 import { findShoulder } from "../lib/routes";
+import { loadDriverProfile } from "../lib/settings";
 import { sectionName } from "./SandTab";
 
 function mark(value: Check | "warn"): string {
@@ -84,6 +85,7 @@ function sandRows(
 
 function TripReport({ trip }: { trip: Trip }) {
   const s = trip.start;
+  const profile = loadDriverProfile();
   const a = trip.acceptance;
   const sme = s.sme;
   const loco = [s.locomotive, s.locomotiveNumber].filter(Boolean).join(" ") || "—";
@@ -153,8 +155,14 @@ function TripReport({ trip }: { trip: Trip }) {
       <div className="report-group">
         <h4>Получение документов</h4>
         <ReportRow label="Путь, на котором стоите" value={trip.documents.track || "—"} />
-        <ReportRow label="Станция отправления" value={trip.documents.station || "—"} />
-        <ReportRow label="Номер удостоверения помощника машиниста" value={trip.documents.licenseNumber || "—"} />
+        <ReportRow
+          label="Станция отправления"
+          value={trip.documents.station || (trip.work.departure || trip.work.stretchFrom).trim() || "—"}
+        />
+        <ReportRow
+          label="Номер удостоверения"
+          value={trip.documents.licenseNumber || profile.licenseNumber || "—"}
+        />
         <ReportRow label="Съезжали с тормозных башмаков" value={mark(trip.documents.offShoes)} />
         <ReportRow label="Брали локомотив на воздух" value={mark(trip.documents.onAir)} />
       </div>

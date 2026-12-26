@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import {
   ACCENTS,
-  DRIVER_ROLES,
   FONT_FAMILIES,
   FONT_SIZES,
   loadDriverProfile,
@@ -9,6 +8,7 @@ import {
   type Appearance,
   type DriverProfile,
 } from "../lib/settings";
+import { EarningsFields, ProfileFields } from "../components/SettingsFields";
 import { usedBytes } from "../lib/storage";
 import { formatDuration, loadTrips } from "../lib/trips";
 import {
@@ -30,34 +30,6 @@ type Props = {
   appearance: Appearance;
   onChange: (next: Appearance) => void;
 };
-
-function NumField({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  onChange: (n: number) => void;
-}) {
-  const [text, setText] = useState(() => String(value));
-  return (
-    <label className="field">
-      <span className="field-label">{label}</span>
-      <input
-        value={text}
-        inputMode="decimal"
-        onChange={(e) => {
-          const clean = e.target.value.replace(/[^\d.,]/g, "").slice(0, 9);
-          setText(clean);
-          const n = Number(clean.replace(",", "."));
-          onChange(Number.isFinite(n) && n > 0 ? n : 0);
-        }}
-        aria-label={label}
-      />
-    </label>
-  );
-}
 
 export default function SettingsScreen({ appearance, onChange }: Props) {
   const kb = (usedBytes() / 1024).toFixed(1);
@@ -231,68 +203,16 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
       </div>
 
       <div className="card form">
+        <h3>Должность</h3>
+        <p className="hint">
+          Эти данные подставляются в разделе «Получение документов» и показываются там как справка.
+        </p>
+        <ProfileFields profile={profile} onChange={updateProfile} />
+      </div>
+
+      <div className="card form">
         <h3>Заработок</h3>
-        <p className="hint">
-          Значения по умолчанию взяты из расчётного листка: ставка 291,61 ₽/ч, ночные 40 %, удлинённый участок и
-          тяжеловесный/длинносоставный поезд — по 10 %. Все часы смены оплачиваются по ставке; надбавки — сверху.
-          Смена до 12 часов — поездная работа, всё свыше 12 часов — следование пассажиром. Ночные часы — с 00:00 до
-          06:00.
-        </p>
-        <NumField
-          label="Почасовая ставка, ₽/ч"
-          value={earn.hourlyRate}
-          onChange={(n) => updateEarn({ hourlyRate: n })}
-        />
-        <h4 className="earn-subtitle">Надбавки</h4>
-        <NumField
-          label="Ночное время (00:00–06:00), %"
-          value={earn.nightPercent}
-          onChange={(n) => updateEarn({ nightPercent: n })}
-        />
-        <NumField
-          label="Одиночно следующий локомотив, %"
-          value={earn.singleLocoPercent}
-          onChange={(n) => updateEarn({ singleLocoPercent: n })}
-        />
-        <NumField
-          label="Вредность, %"
-          value={earn.hazardPercent}
-          onChange={(n) => updateEarn({ hazardPercent: n })}
-        />
-        <NumField
-          label="Удлинённый участок обслуживания, %"
-          value={earn.extendedPercent}
-          onChange={(n) => updateEarn({ extendedPercent: n })}
-        />
-        <NumField
-          label="Тяжеловесный и длинносоставный поезд, %"
-          value={earn.heavyPercent}
-          onChange={(n) => updateEarn({ heavyPercent: n })}
-        />
-        <h4 className="earn-subtitle">Пороги и норма</h4>
-        <div className="grid-2">
-          <NumField
-            label="Тяжеловесный поезд: вес от, т"
-            value={earn.heavyWeight}
-            onChange={(n) => updateEarn({ heavyWeight: n })}
-          />
-          <NumField
-            label="Длинносоставный поезд: длина от, усл. ваг."
-            value={earn.longLength}
-            onChange={(n) => updateEarn({ longLength: n })}
-          />
-          <NumField
-            label="Норма часов в месяц по умолчанию, ч"
-            value={earn.monthlyNorm}
-            onChange={(n) => updateEarn({ monthlyNorm: n })}
-          />
-        </div>
-        <p className="hint">
-          Одиночный локомотив: в расчётном листке эти часы просто идут по ставке (отдельной надбавки нет). Оставьте 0,
-          если у вас так же. Вес и длина вводятся в поездке, «Поездная работа» → «Поезд». Удлинённый участок
-          обслуживания отмечается там же галочкой. Если вес и длина не указаны, поездка считается одиночным
-          следованием. Норму на конкретный месяц можно поменять в календаре.
-        </p>
+        <EarningsFields earn={earn} onChange={updateEarn} />
       </div>
 
       <div className="card">
@@ -418,79 +338,6 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
             </span>
           </div>
         </div>
-      </div>
-
-      <div className="card form">
-        <h3>Машинист</h3>
-        <p className="hint">
-          Эти данные подставляются в разделе «Получение документов» и показываются там как справка.
-        </p>
-        <div className="setting">
-          <span className="setting-label">Должность</span>
-          <div className="segments" role="group" aria-label="Должность">
-            {DRIVER_ROLES.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                className={`segment ${profile.role === r.id ? "active" : ""}`}
-                aria-pressed={profile.role === r.id}
-                onClick={() => updateProfile({ role: r.id })}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="grid-2">
-          <label className="field">
-            <span className="field-label">Фамилия</span>
-            <input
-              value={profile.name}
-              onChange={(e) => updateProfile({ name: e.target.value })}
-              placeholder="Фамилия"
-              maxLength={60}
-              aria-label="Своя фамилия"
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Табельный №</span>
-            <input
-              value={profile.tab}
-              onChange={(e) => updateProfile({ tab: e.target.value })}
-              inputMode="numeric"
-              placeholder="№"
-              maxLength={20}
-              aria-label="Свой табельный номер"
-            />
-          </label>
-        </div>
-        <label className="field">
-          <span className="field-label">Депо приписки</span>
-          <input
-            value={profile.depot}
-            onChange={(e) => updateProfile({ depot: e.target.value })}
-            placeholder="Например, ТЧЭ-38 Рыбное"
-            maxLength={80}
-          />
-        </label>
-        <label className="field">
-          <span className="field-label">Станция отправления</span>
-          <input
-            value={profile.station}
-            onChange={(e) => updateProfile({ station: e.target.value })}
-            placeholder="Например, Рыбное"
-            maxLength={80}
-          />
-        </label>
-        <label className="field">
-          <span className="field-label">Номер удостоверения помощника машиниста</span>
-          <input
-            value={profile.licenseNumber}
-            onChange={(e) => updateProfile({ licenseNumber: e.target.value })}
-            placeholder="Например, 1234"
-            maxLength={40}
-          />
-        </label>
       </div>
 
       <div className="card form">

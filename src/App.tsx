@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { applyAppearance, loadAppearance, saveAppearance, type Appearance } from "./lib/settings";
+import { applyAppearance, loadAppearance, loadOnboardingDone, saveAppearance, saveOnboardingDone, type Appearance } from "./lib/settings";
 import { STORAGE_ERROR_EVENT } from "./lib/storage";
 import { APP_VERSION, checkForUpdate, loadUpdatePrefs, openExternal, type UpdateInfo } from "./lib/updates";
 import TripsScreen from "./screens/TripsScreen";
 import CalendarScreen from "./screens/CalendarScreen";
 import NotesScreen from "./screens/NotesScreen";
 import SettingsScreen from "./screens/SettingsScreen";
+import OnboardingScreen from "./screens/OnboardingScreen";
 import { CalendarIcon, GearIcon, NoteIcon, RouteIcon, TrainIcon } from "./components/icons";
 
 type Tab = "trips" | "calendar" | "notes" | "settings";
@@ -24,6 +25,7 @@ export default function App() {
   const [editingTrip, setEditingTrip] = useState(false);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [onboarded, setOnboarded] = useState(() => loadOnboardingDone());
 
   useEffect(() => {
     if (!loadUpdatePrefs().tracking) return;
@@ -60,6 +62,30 @@ export default function App() {
     setTab(next);
     setEditingTrip(false);
   };
+
+  const finishOnboarding = () => {
+    saveOnboardingDone();
+    setOnboarded(true);
+  };
+
+  if (!onboarded) {
+    return (
+      <div className="app">
+        <header className="topbar">
+          <div className="logo" aria-hidden="true">
+            <TrainIcon size={22} />
+          </div>
+          <div className="topbar-text">
+            <h1>Помощник машиниста</h1>
+            <p className="subtitle">Первый запуск</p>
+          </div>
+        </header>
+        <main className="content">
+          <OnboardingScreen onDone={finishOnboarding} />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="app">

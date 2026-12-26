@@ -73,15 +73,14 @@ export function saveAppearance(appearance: Appearance): boolean {
   return saveData(KEY, appearance);
 }
 
-/** Данные работника для раздела «Получение документов». */
+/** Данные работника: раздел «Должность» и «Получение документов». */
 export type DriverRole = "tchm" | "tchmp";
 export type DriverProfile = {
   role: DriverRole;
   name: string; // фамилия
   tab: string; // табельный номер
-  licenseNumber: string; // номер удостоверения помощника машиниста
+  licenseNumber: string; // номер удостоверения
   depot: string; // депо приписки
-  station: string; // станция отправления
 };
 
 export const DRIVER_ROLES: { id: DriverRole; label: string }[] = [
@@ -100,12 +99,27 @@ export function loadDriverProfile(): DriverProfile {
     tab: str(raw.tab),
     licenseNumber: str(raw.licenseNumber),
     depot: str(raw.depot),
-    station: str(raw.station),
   };
 }
 
 export function saveDriverProfile(profile: DriverProfile): boolean {
   return saveData(PROFILE_KEY, profile);
+}
+
+/** Первый запуск: экран с предложением заполнить «Должность» и «Заработок». */
+const ONBOARDING_KEY = "onboarding";
+
+export function loadOnboardingDone(): boolean {
+  const raw = loadData<{ done?: boolean }>(ONBOARDING_KEY, {});
+  if (raw.done === true) return true;
+  // Если у пользователя уже есть данные (обновление со старой версии), экран не показываем.
+  const hasProfile = loadData<Record<string, unknown> | null>(PROFILE_KEY, null) !== null;
+  const hasEarnings = loadData<Record<string, unknown> | null>("earnings", null) !== null;
+  return hasProfile || hasEarnings;
+}
+
+export function saveOnboardingDone(): boolean {
+  return saveData(ONBOARDING_KEY, { done: true });
 }
 
 /** Применить оформление ко всему документу. */
