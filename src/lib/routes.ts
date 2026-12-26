@@ -44,6 +44,13 @@ export const SHOULDERS: Shoulder[] = [
       { id: "uzunovo", title: "Через Узуново", stations: [] },
     ],
   },
+  {
+    id: "rybnoe-orehovo",
+    from: "Рыбное",
+    to: "Орехово",
+    // Пути и станции добавим позже.
+    variants: [],
+  },
 ];
 
 /** Найти плечо по названиям станций отправления и назначения. */

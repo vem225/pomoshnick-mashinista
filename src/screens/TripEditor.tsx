@@ -1066,7 +1066,14 @@ function StretchSection({
         </label>
       </div>
 
-      {shoulder && (
+      {shoulder && shoulder.variants.length === 0 && (
+        <p className="hint">
+          Плечо {shoulder.from} — {shoulder.to}: пути и станции по нему пока не заполнены. Станции можно вписать
+          вручную в полях выше.
+        </p>
+      )}
+
+      {shoulder && shoulder.variants.length > 0 && (
         <>
           <div className="field">
             <span className="field-label">Путь: через что поедете</span>
