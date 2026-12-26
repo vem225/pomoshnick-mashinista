@@ -12,9 +12,10 @@
 
 import { loadData, saveData } from "./storage";
 import { isTauri } from "./cloud";
+import { SITE_URL } from "./site";
 
 export const REPO = "vem225/pomoshnick-mashinista";
-export const SITE_URL = "https://pomoshchnik-mashinista-6gkipj-preview.freebuff.site";
+export { SITE_URL };
 /** Прямая ссылка на APK последней версии (перенаправление сайта на release-assets). */
 export const DOWNLOAD_URL = `${SITE_URL}/update/download`;
 const LATEST_URL = `${SITE_URL}/update/latest`;

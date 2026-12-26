@@ -6,6 +6,8 @@
 
 const PREFIX = "pm:";
 export const STORAGE_ERROR_EVENT = "pm-storage-error";
+/** Событие: данные приложения изменились (нужно для облачной синхронизации). */
+export const LOCAL_CHANGE_EVENT = "pm-local-change";
 
 /** Уникальный идентификатор с запасным вариантом, если crypto.randomUUID недоступен. */
 export function newId(): string {
@@ -30,6 +32,7 @@ export function loadData<T>(key: string, fallback: T): T {
 export function saveData<T>(key: string, value: T): boolean {
   try {
     localStorage.setItem(PREFIX + key, JSON.stringify(value));
+    window.dispatchEvent(new CustomEvent(LOCAL_CHANGE_EVENT));
     return true;
   } catch {
     window.dispatchEvent(new CustomEvent(STORAGE_ERROR_EVENT));

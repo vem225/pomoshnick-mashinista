@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { applyAppearance, loadAppearance, loadOnboardingDone, saveAppearance, saveOnboardingDone, type Appearance } from "./lib/settings";
 import { STORAGE_ERROR_EVENT } from "./lib/storage";
 import { APP_VERSION, checkForUpdate, loadUpdatePrefs, openExternal, type UpdateInfo } from "./lib/updates";
+import { getCloudStatus, initCloudSync, resolveConflict, subscribeCloudStatus, type CloudStatus } from "./lib/cloudSync";
 import TripsScreen from "./screens/TripsScreen";
 import CalendarScreen from "./screens/CalendarScreen";
 import NotesScreen from "./screens/NotesScreen";
@@ -26,6 +27,7 @@ export default function App() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [onboarded, setOnboarded] = useState(() => loadOnboardingDone());
+  const [cloud, setCloud] = useState<CloudStatus>(() => getCloudStatus());
 
   useEffect(() => {
     if (!loadUpdatePrefs().tracking) return;
@@ -42,6 +44,10 @@ export default function App() {
       clearTimeout(timer);
     };
   }, []);
+
+  useEffect(() => subscribeCloudStatus(setCloud), []);
+
+  useEffect(() => initCloudSync(), []);
 
   useEffect(() => {
     applyAppearance(appearance);
@@ -105,6 +111,42 @@ export default function App() {
           <button className="alert-close" onClick={() => setSaveError(false)} aria-label="Закрыть сообщение">
             ×
           </button>
+        </div>
+      )}
+
+      {cloud.conflict && (
+        <div className="update-banner" role="status">
+          <div className="update-banner-text">
+            <strong>В облаке есть копия данных</strong>
+            <span>
+              От {cloud.conflict.savedAtText}: поездок — {cloud.conflict.trips}, заметок — {cloud.conflict.notes}.
+              Загрузить её или сохранить свои данные в облако?
+            </span>
+          </div>
+          <div className="update-banner-actions">
+            <button
+              type="button"
+              className="btn primary"
+              disabled={cloud.busy}
+              onClick={() =>
+                void resolveConflict("cloud")
+                  .then((o) => {
+                    if (o === "restored") window.location.reload();
+                  })
+                  .catch(() => {})
+              }
+            >
+              Из облака
+            </button>
+            <button
+              type="button"
+              className="btn secondary"
+              disabled={cloud.busy}
+              onClick={() => void resolveConflict("local").catch(() => {})}
+            >
+              Сохранить свои
+            </button>
+          </div>
         </div>
       )}
 

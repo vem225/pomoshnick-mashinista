@@ -1,24 +1,30 @@
 /**
- * Резервная копия данных в Google Диске.
+ * Облачная копия данных в Google Диске.
  *
- * Копия — это один JSON-файл со всеми данными приложения (ключи localStorage с префиксом «pm:»).
- * Файл лежит в скрытой папке приложения на Google Диске (appDataFolder), виден только приложению
- * и доступен на всех устройствах, где выполнен вход в тот же аккаунт Google.
+ * Копия — один JSON-файл со всеми данными приложения (ключи localStorage с префиксом «pm:»).
+ * Файл лежит в скрытой папке приложения на Google Диске (appDataFolder): виден только
+ * приложению и доступен на всех устройствах, где выполнен вход в тот же аккаунт Google.
  *
- * Вход в Google:
- * - сайт в браузере — через Google Identity Services (нужен клиент типа «Веб-приложение»);
- * - приложение Android — через браузер и локальный адрес 127.0.0.1 (нужен клиент типа «Приложение для компьютера»).
+ * Вход — через сайт приложения: пользователь нажимает «Войти через Google», открывается
+ * обычная страница входа Google. Ключи приложения (ID клиента и секрет) хранятся на сайте,
+ * в приложении их нет. На устройстве остаётся только долгий токен входа.
  */
 
-const CLIENT_KEY = "pmc:google-client";
-const REFRESH_KEY = "pmc:google-refresh";
-const LAST_KEY = "pmc:last-backup";
+import { SITE_URL } from "./site";
 
-const SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+const REFRESH_KEY = "pmc:google-refresh";
+const ACCOUNT_KEY = "pmc:google-account";
+const LAST_KEY = "pmc:last-backup";
+const SYNC_KEY = "pmc:sync";
+const LEGACY_CLIENT_KEY = "pmc:google-client";
+
 const BACKUP_NAME = "pomoshchnik-mashinista-backup.json";
 const APP_ID = "pomoshchnik-mashinista";
 const BACKUP_VERSION = 1;
 const DATA_PREFIX = "pm:";
+
+const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
+const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 
 export type Backup = {
   app: string;
@@ -33,22 +39,43 @@ export type BackupInfo = {
   notes: number;
 };
 
+export type Account = { email: string; name: string };
+
+/** Состояние синхронизации на этом устройстве. */
+export type SyncState = {
+  lastSyncedAt: string; // savedAt копии при последней синхронизации
+  cloudModifiedAt: string; // modifiedTime файла в Google Диске при последней синхронизации
+  dirty: boolean; // на устройстве есть изменения, которых ещё нет в облаке
+  auto: boolean; // сохранять изменения в облако автоматически
+};
+
 export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export function getClientId(): string {
+function readRaw<T>(key: string, fallback: T): T {
   try {
-    return localStorage.getItem(CLIENT_KEY) ?? "";
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const value = JSON.parse(raw);
+    return value === null || value === undefined ? fallback : (value as T);
   } catch {
-    return "";
+    return fallback;
   }
 }
 
-export function setClientId(id: string): void {
+function writeRaw(key: string, value: unknown): boolean {
   try {
-    if (id.trim()) localStorage.setItem(CLIENT_KEY, id.trim());
-    else localStorage.removeItem(CLIENT_KEY);
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeRaw(key: string): void {
+  try {
+    localStorage.removeItem(key);
   } catch {
     // ignore
   }
@@ -156,218 +183,280 @@ export function applyBackup(b: Backup): void {
   }
 }
 
-/* ===================== Вход в Google ===================== */
-
-let webToken: { token: string; expiresAt: number } | null = null;
-let tauriToken: { token: string; expiresAt: number; clientId: string } | null = null;
-
-function requireClientId(): string {
-  const clientId = getClientId().trim();
-  if (!clientId) {
-    throw new Error("Сначала вставьте ID клиента Google в поле выше и сохраните его.");
-  }
-  return clientId;
-}
-
-function ensureOnline(): void {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    throw new Error("Нет интернета. Подключитесь к сети и попробуйте снова.");
-  }
-}
-
-let gisLoading: Promise<void> | null = null;
-
-function loadGis(): Promise<void> {
-  const w = window as unknown as { google?: { accounts?: { oauth2?: unknown } } };
-  if (w.google?.accounts?.oauth2) return Promise.resolve();
-  if (!gisLoading) {
-    gisLoading = new Promise<void>((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = "https://accounts.google.com/gsi/client";
-      script.async = true;
-      script.onload = () => resolve();
-      script.onerror = () => {
-        gisLoading = null;
-        reject(new Error("Не удалось загрузить вход Google. Проверьте интернет и попробуйте снова."));
-      };
-      document.head.appendChild(script);
-    });
-  }
-  return gisLoading;
-}
-
-type GisResponse = { access_token?: string; expires_in?: number | string; error?: string; error_description?: string };
-type GisClient = { requestAccessToken: (overrides?: { prompt?: string }) => void };
-
-async function getWebToken(clientId: string): Promise<string> {
-  if (webToken && webToken.expiresAt > Date.now() + 60_000) return webToken.token;
-  await loadGis();
-  const w = window as unknown as {
-    google?: { accounts?: { oauth2?: { initTokenClient: (cfg: unknown) => GisClient } } };
-  };
-  const oauth2 = w.google?.accounts?.oauth2;
-  if (!oauth2) throw new Error("Вход Google не загрузился. Проверьте интернет и попробуйте снова.");
-  return new Promise<string>((resolve, reject) => {
-    const client = oauth2.initTokenClient({
-      client_id: clientId,
-      scope: SCOPE,
-      callback: (resp: GisResponse) => {
-        if (resp && resp.access_token) {
-          webToken = {
-            token: resp.access_token,
-            expiresAt: Date.now() + (Number(resp.expires_in) || 3600) * 1000,
-          };
-          resolve(resp.access_token);
-        } else {
-          const detail = resp?.error_description || resp?.error || "нет доступа";
-          reject(new Error(`Не удалось войти в Google: ${detail}.`));
-        }
-      },
-      error_callback: (err: { type?: string; message?: string }) => {
-        const detail = err?.message || err?.type || "";
-        if (err?.type === "popup_closed") reject(new Error("Вход в Google отменён: окно закрыто."));
-        else if (detail === "origin_mismatch" || err?.type === "origin_mismatch") {
-          reject(new Error("ID клиента Google не подходит для этого сайта: добавьте адрес сайта в разрешённые источники."));
-        } else reject(new Error(`Вход в Google не выполнен${detail ? `: ${detail}` : ""}.`));
-      },
-    });
+/** Есть ли на устройстве поездки, заметки или ручные смены. */
+export function hasLocalContent(): boolean {
+  for (const key of ["pm:trips", "pm:notes", "pm:manualShifts"]) {
+    let raw = "";
     try {
-      client.requestAccessToken({ prompt: "" });
-    } catch (e) {
-      reject(new Error(`Ошибка входа Google: ${e instanceof Error ? e.message : String(e)}`));
+      raw = localStorage.getItem(key) ?? "[]";
+    } catch {
+      raw = "[]";
     }
-  });
+    if (countItems(raw) > 0) return true;
+  }
+  return false;
 }
 
-async function exchangeToken(body: URLSearchParams): Promise<{ access_token?: string; refresh_token?: string; error?: string; error_description?: string }> {
-  let res: Response;
-  try {
-    res = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-    });
-  } catch {
-    throw new Error("Нет связи с Google. Проверьте интернет и попробуйте снова.");
-  }
-  try {
-    return (await res.json()) as { access_token?: string; refresh_token?: string; error?: string; error_description?: string };
-  } catch {
-    throw new Error(`Google вернул непонятный ответ (${res.status}).`);
-  }
-}
-
-async function getAndroidToken(clientId: string): Promise<string> {
-  if (tauriToken && tauriToken.clientId === clientId && tauriToken.expiresAt > Date.now() + 60_000) {
-    return tauriToken.token;
-  }
-  const refresh = localStorage.getItem(REFRESH_KEY);
-  if (refresh) {
-    const data = await exchangeToken(
-      new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh, client_id: clientId })
-    );
-    if (data.access_token) {
-      tauriToken = { token: data.access_token, expiresAt: Date.now() + 3500 * 1000, clientId };
-      return data.access_token;
-    }
-    // Обновление не удалось — попробуем войти заново через браузер.
-    localStorage.removeItem(REFRESH_KEY);
-  }
-
-  const { invoke } = await import("@tauri-apps/api/core");
-  let redirect: { code: string; verifier: string; redirectUri: string };
-  try {
-    redirect = await invoke<{ code: string; verifier: string; redirectUri: string }>("google_oauth_browser", {
-      clientId,
-    });
-  } catch (e) {
-    const text = e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e);
-    throw new Error(`Вход в Google не выполнен: ${text}`);
-  }
-
-  const data = await exchangeToken(
-    new URLSearchParams({
-      grant_type: "authorization_code",
-      code: redirect.code,
-      client_id: clientId,
-      code_verifier: redirect.verifier,
-      redirect_uri: redirect.redirectUri,
-    })
-  );
-  if (!data.access_token) {
-    const detail = data.error_description || data.error || "нет доступа";
-    throw new Error(`Google не выдал доступ: ${detail}.`);
-  }
-  if (data.refresh_token) {
+/** Есть ли на устройстве хоть какие-то данные пользователя (включая профиль и заработок). */
+export function hasLocalUserData(): boolean {
+  if (hasLocalContent()) return true;
+  for (const key of ["pm:driverProfile", "pm:earnings"]) {
     try {
-      localStorage.setItem(REFRESH_KEY, data.refresh_token);
+      if (localStorage.getItem(key) !== null) return true;
     } catch {
       // ignore
     }
   }
-  tauriToken = { token: data.access_token, expiresAt: Date.now() + 3500 * 1000, clientId };
-  return data.access_token;
+  return false;
 }
 
-async function getToken(): Promise<string> {
-  const clientId = requireClientId();
-  ensureOnline();
-  return isTauri() ? getAndroidToken(clientId) : getWebToken(clientId);
+/* ===================== Сессия входа ===================== */
+
+export function getAccount(): Account | null {
+  const raw = readRaw<Partial<Account> | null>(ACCOUNT_KEY, null);
+  if (!raw || typeof raw !== "object") return null;
+  return {
+    email: typeof raw.email === "string" ? raw.email : "",
+    name: typeof raw.name === "string" ? raw.name : "",
+  };
+}
+
+function getRefreshToken(): string {
+  try {
+    return localStorage.getItem(REFRESH_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function isSignedIn(): boolean {
+  return getRefreshToken() !== "";
+}
+
+export function getSyncState(): SyncState {
+  const raw = readRaw<Partial<SyncState>>(SYNC_KEY, {});
+  return {
+    lastSyncedAt: typeof raw.lastSyncedAt === "string" ? raw.lastSyncedAt : "",
+    cloudModifiedAt: typeof raw.cloudModifiedAt === "string" ? raw.cloudModifiedAt : "",
+    dirty: raw.dirty === true,
+    auto: raw.auto !== false,
+  };
+}
+
+export function saveSyncState(next: SyncState): void {
+  writeRaw(SYNC_KEY, next);
+}
+
+export function updateSyncState(patch: Partial<SyncState>): SyncState {
+  const next = { ...getSyncState(), ...patch };
+  saveSyncState(next);
+  return next;
+}
+
+/** Убрать данные входа прежней версии (ID клиента и сессию без аккаунта). */
+export function cleanupLegacyAuth(): void {
+  removeRaw(LEGACY_CLIENT_KEY);
+  if (getRefreshToken() && !getAccount()) removeRaw(REFRESH_KEY);
+}
+
+export function signOut(): void {
+  forgetSession();
+  const st = getSyncState();
+  saveSyncState({ lastSyncedAt: "", cloudModifiedAt: "", dirty: hasLocalContent(), auto: st.auto });
+}
+
+let tokenCache: { token: string; expiresAt: number } | null = null;
+
+function forgetSession(): void {
+  tokenCache = null;
+  removeRaw(REFRESH_KEY);
+  removeRaw(ACCOUNT_KEY);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function randomDeviceId(): string {
+  const bytes = new Uint8Array(16);
+  try {
+    crypto.getRandomValues(bytes);
+  } catch {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function postForm(url: string, body: URLSearchParams): Promise<Response> {
+  return fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+    cache: "no-store",
+  });
+}
+
+/** Войти через Google: открыть страницу входа и дождаться ответа сайта приложения. */
+export async function signInWithGoogle(): Promise<Account> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    throw new Error("Нет интернета. Подключитесь к сети и попробуйте снова.");
+  }
+  const device = randomDeviceId();
+  const startUrl = `${SITE_URL}/oauth/start?device=${device}`;
+  let popup: Window | null = null;
+  if (isTauri()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_external_url", { url: startUrl });
+  } else {
+    popup = window.open(startUrl, "pm-google-signin", "width=520,height=700");
+    if (!popup) throw new Error("Окно входа не открылось. Разрешите всплывающие окна и попробуйте снова.");
+  }
+  const deadline = Date.now() + 5 * 60 * 1000;
+  while (Date.now() < deadline) {
+    if (popup && popup.closed) throw new Error("Вход отменён: окно закрыто.");
+    await sleep(1500);
+    let res: Response;
+    try {
+      res = await fetch(`${SITE_URL}/oauth/poll?device=${device}`, { cache: "no-store" });
+    } catch {
+      continue;
+    }
+    if (!res.ok) continue;
+    let data: {
+      status?: string;
+      refreshToken?: string;
+      account?: { email?: string; name?: string };
+      message?: string;
+    } = {};
+    try {
+      data = await res.json();
+    } catch {
+      continue;
+    }
+    if (data.status === "pending") continue;
+    if (data.status === "ok" && typeof data.refreshToken === "string" && data.refreshToken) {
+      const account: Account = {
+        email: typeof data.account?.email === "string" ? data.account.email : "",
+        name: typeof data.account?.name === "string" ? data.account.name : "",
+      };
+      try {
+        localStorage.setItem(REFRESH_KEY, data.refreshToken);
+      } catch {
+        throw new Error("Не удалось сохранить вход на устройстве.");
+      }
+      writeRaw(ACCOUNT_KEY, account);
+      tokenCache = null;
+      try {
+        if (popup && !popup.closed) popup.close();
+      } catch {
+        // ignore
+      }
+      return account;
+    }
+    throw new Error(data.message || "Вход через Google не выполнен.");
+  }
+  throw new Error("Время на вход истекло. Попробуйте ещё раз.");
+}
+
+/** Короткий токен доступа к Google Диску (через сайт приложения). */
+async function refreshAccessToken(): Promise<string> {
+  const rt = getRefreshToken();
+  if (!rt) throw new Error("Сначала войдите через Google.");
+  let res: Response;
+  try {
+    res = await postForm(`${SITE_URL}/oauth/refresh`, new URLSearchParams({ refresh_token: rt }));
+  } catch {
+    throw new Error("Нет связи с облаком. Проверьте интернет и попробуйте снова.");
+  }
+  let data: { accessToken?: string; expiresIn?: number; error?: string } = {};
+  try {
+    data = await res.json();
+  } catch {
+    // ignore
+  }
+  if (!res.ok || !data.accessToken) {
+    if (data.error === "invalid_grant" || data.error === "invalid_request" || res.status === 400) {
+      forgetSession();
+      throw new Error("Вход в Google истёк. Войдите снова.");
+    }
+    throw new Error("Не удалось подтвердить вход в Google. Попробуйте ещё раз.");
+  }
+  const ttlSec = Math.max(60, Number(data.expiresIn) || 3600);
+  tokenCache = { token: data.accessToken, expiresAt: Date.now() + Math.max(30, ttlSec - 60) * 1000 };
+  return data.accessToken;
+}
+
+async function getAccessToken(): Promise<string> {
+  if (tokenCache && tokenCache.expiresAt > Date.now()) return tokenCache.token;
+  return refreshAccessToken();
 }
 
 /* ===================== Google Диск ===================== */
 
-async function driveFetch(token: string, url: string, init?: RequestInit): Promise<Response> {
+type DriveFile = { id?: string; name?: string; modifiedTime?: string };
+
+export type CloudFile = { id: string; modifiedTime: string };
+
+async function driveFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
+  const token = await getAccessToken();
   let res: Response;
   try {
     res = await fetch(url, {
       ...init,
-      headers: { ...(init?.headers ?? {}), Authorization: `Bearer ${token}` },
+      headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
+      cache: "no-store",
     });
   } catch {
     throw new Error("Нет связи с Google Диском. Проверьте интернет и попробуйте снова.");
   }
-  if (!res.ok) {
-    let detail = "";
-    try {
-      const j = (await res.json()) as { error?: { message?: string } };
-      detail = j?.error?.message ?? "";
-    } catch {
-      // ignore
-    }
-    if (res.status === 401) {
-      webToken = null;
-      tauriToken = null;
-      throw new Error("Доступ к Google истёк. Нажмите кнопку ещё раз.");
-    }
-    if (res.status === 403 || res.status === 404) {
-      throw new Error(
-        "Google Диск не принял запрос. Проверьте, что в проекте Google Cloud включена «Google Drive API» и данные о приложении верны." +
-          (detail ? ` (${detail})` : "")
-      );
-    }
-    throw new Error(`Google Диск ответил ошибкой${detail ? `: ${detail}` : ` (${res.status})`}.`);
+  if (res.status === 401 && retry) {
+    tokenCache = null;
+    return driveFetch(url, init, false);
   }
   return res;
 }
 
-type DriveFile = { id: string; name?: string; modifiedTime?: string };
+async function driveError(res: Response, fallback: string): Promise<Error> {
+  let detail = "";
+  try {
+    const j = (await res.json()) as { error?: { message?: string } };
+    detail = j?.error?.message ?? "";
+  } catch {
+    // ignore
+  }
+  if (res.status === 401) return new Error("Доступ к Google истёк. Войдите снова.");
+  if (res.status === 403 || res.status === 404) {
+    return new Error(
+      "Google Диск не принял запрос. Проверьте, что в проекте включена «Google Drive API»." +
+        (detail ? ` (${detail})` : "")
+    );
+  }
+  return new Error(`${fallback}${detail ? `: ${detail}` : ` (${res.status})`}.`);
+}
 
-async function findBackupFile(token: string): Promise<DriveFile | null> {
+/** Найти файл копии в скрытой папке приложения. */
+export async function findCloudBackup(): Promise<CloudFile | null> {
   const params = new URLSearchParams({
     spaces: "appDataFolder",
     q: `name='${BACKUP_NAME}' and trashed=false`,
     fields: "files(id,name,modifiedTime)",
   });
-  const res = await driveFetch(token, `https://www.googleapis.com/drive/v3/files?${params.toString()}`);
-  const data = (await res.json()) as { files?: DriveFile[] };
-  return data.files && data.files.length > 0 ? data.files[0] : null;
+  const res = await driveFetch(`${DRIVE_FILES}?${params.toString()}`);
+  if (!res.ok) throw await driveError(res, "Не удалось проверить копию в Google Диске");
+  let data: { files?: DriveFile[] } = {};
+  try {
+    data = (await res.json()) as { files?: DriveFile[] };
+  } catch {
+    data = {};
+  }
+  const f = data.files && data.files.length > 0 ? data.files[0] : null;
+  if (!f || typeof f.id !== "string") return null;
+  return { id: f.id, modifiedTime: typeof f.modifiedTime === "string" ? f.modifiedTime : "" };
 }
 
-async function uploadBackup(token: string, text: string): Promise<void> {
-  const existing = await findBackupFile(token);
+async function uploadBackupFile(existingId: string, text: string): Promise<CloudFile> {
   const boundary = `pm${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
-  const metadata = existing
+  const metadata = existingId
     ? { name: BACKUP_NAME, mimeType: "application/json" }
     : { name: BACKUP_NAME, mimeType: "application/json", parents: ["appDataFolder"] };
   const body =
@@ -378,34 +467,64 @@ async function uploadBackup(token: string, text: string): Promise<void> {
     `Content-Type: application/json\r\n\r\n` +
     `${text}\r\n` +
     `--${boundary}--`;
-  const url = existing
-    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existing.id)}?uploadType=multipart&fields=id`
-    : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id`;
-  await driveFetch(token, url, {
-    method: existing ? "PATCH" : "POST",
+  const url = existingId
+    ? `${DRIVE_UPLOAD}/${encodeURIComponent(existingId)}?uploadType=multipart&fields=id,modifiedTime`
+    : `${DRIVE_UPLOAD}?uploadType=multipart&fields=id,modifiedTime`;
+  const res = await driveFetch(url, {
+    method: existingId ? "PATCH" : "POST",
     headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
     body,
   });
+  if (!res.ok) throw await driveError(res, "Не удалось сохранить копию в Google Диск");
+  let data: DriveFile = {};
+  try {
+    data = (await res.json()) as DriveFile;
+  } catch {
+    data = {};
+  }
+  if (typeof data.id !== "string") throw new Error("Google Диск не вернул данные о сохранённой копии.");
+  return { id: data.id, modifiedTime: typeof data.modifiedTime === "string" ? data.modifiedTime : "" };
 }
 
-/** Сохранить копию всех данных в Google Диск. */
-export async function saveToGoogleDrive(): Promise<Backup> {
-  const token = await getToken();
+/** Скачать копию из Google Диска. */
+export async function downloadCloudBackup(
+  file?: CloudFile
+): Promise<{ backup: Backup; file: CloudFile } | null> {
+  const f = file ?? (await findCloudBackup());
+  if (!f) return null;
+  const res = await driveFetch(`${DRIVE_FILES}/${encodeURIComponent(f.id)}?alt=media`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw await driveError(res, "Не удалось скачать копию из Google Диска");
+  const text = await res.text();
+  return { backup: parseBackup(text), file: f };
+}
+
+/** Сохранить все данные приложения в Google Диск. */
+export async function saveToCloud(): Promise<Backup> {
   const backup = makeBackup();
-  await uploadBackup(token, JSON.stringify(backup));
+  const existing = await findCloudBackup();
+  const saved = await uploadBackupFile(existing?.id ?? "", JSON.stringify(backup));
   try {
     localStorage.setItem(LAST_KEY, backup.savedAt);
   } catch {
     // ignore
   }
+  const st = getSyncState();
+  saveSyncState({ ...st, lastSyncedAt: backup.savedAt, cloudModifiedAt: saved.modifiedTime, dirty: false });
   return backup;
 }
 
-/** Скачать последнюю копию из Google Диска. Возвращает null, если копии ещё нет. */
-export async function loadFromGoogleDrive(): Promise<Backup | null> {
-  const token = await getToken();
-  const file = await findBackupFile(token);
-  if (!file) return null;
-  const res = await driveFetch(token, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`);
-  return parseBackup(await res.text());
+/** Загрузить копию из Google Диска и заменить ею данные на устройстве. */
+export async function restoreFromCloud(file?: CloudFile): Promise<Backup> {
+  const got = await downloadCloudBackup(file);
+  if (!got) throw new Error("В Google Диске пока нет копии. Сначала нажмите «Сохранить в облако».");
+  applyBackup(got.backup);
+  try {
+    localStorage.setItem(LAST_KEY, got.backup.savedAt);
+  } catch {
+    // ignore
+  }
+  const st = getSyncState();
+  saveSyncState({ ...st, lastSyncedAt: got.backup.savedAt, cloudModifiedAt: got.file.modifiedTime, dirty: false });
+  return got.backup;
 }
