@@ -20,6 +20,7 @@ import {
   hasLocalContent,
   isSignedIn,
   restoreFromCloud,
+  resumePendingSignIn,
   saveToCloud,
   signInWithGoogle,
   summarizeBackup,
@@ -205,6 +206,37 @@ export function initCloudSync(): () => void {
     if (isSignedIn()) scheduleAutoSave();
   };
   window.addEventListener("online", onOnline);
+
+  // Возврат в приложение из браузера или запуск после закрытия: завершаем начатый вход.
+  let resuming = false;
+  const resume = () => {
+    if (resuming || isSignedIn()) return;
+    resuming = true;
+    void resumePendingSignIn()
+      .then((acc) => {
+        if (!acc) return;
+        setStatus({ conflict: null, lastError: "" });
+        if (hasLocalContent()) updateSyncState({ dirty: true });
+        if (!getSyncState().auto) return;
+        syncNow(true)
+          .then((outcome) => {
+            if (outcome === "restored") reloadSoon();
+          })
+          .catch(() => {});
+      })
+      .catch(() => {})
+      .finally(() => {
+        resuming = false;
+      });
+  };
+  const onVisible = () => {
+    if (document.visibilityState === "visible") resume();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener("focus", resume);
+  window.addEventListener("pageshow", resume);
+  resume();
+
   const timer = window.setTimeout(() => {
     if (!isSignedIn()) return;
     if (!getSyncState().auto) return;
@@ -217,6 +249,9 @@ export function initCloudSync(): () => void {
   return () => {
     window.removeEventListener(LOCAL_CHANGE_EVENT, onLocalChange);
     window.removeEventListener("online", onOnline);
+    document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener("focus", resume);
+    window.removeEventListener("pageshow", resume);
     window.clearTimeout(timer);
     if (autoTimer !== null) {
       window.clearTimeout(autoTimer);

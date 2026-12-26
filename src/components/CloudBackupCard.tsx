@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   downloadCloudBackup,
   findCloudBackup,
@@ -40,6 +40,12 @@ export default function CloudBackupCard() {
     setSync(getSyncState());
     setLastSaved(getLastBackup());
   };
+
+  useEffect(() => {
+    const onSession = () => refresh();
+    window.addEventListener("pm:cloud-session", onSession);
+    return () => window.removeEventListener("pm:cloud-session", onSession);
+  }, []);
 
   const onSignIn = async () => {
     if (busy) return;

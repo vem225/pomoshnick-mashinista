@@ -16,6 +16,7 @@ const REFRESH_KEY = "pmc:google-refresh";
 const ACCOUNT_KEY = "pmc:google-account";
 const LAST_KEY = "pmc:last-backup";
 const SYNC_KEY = "pmc:sync";
+const PENDING_KEY = "pmc:google-pending";
 const LEGACY_CLIENT_KEY = "pmc:google-client";
 
 const BACKUP_NAME = "pomoshchnik-mashinista-backup.json";
@@ -296,56 +297,148 @@ async function postForm(url: string, body: URLSearchParams): Promise<Response> {
   });
 }
 
+type PollData = {
+  status?: string;
+  refreshToken?: string;
+  account?: { email?: string; name?: string };
+  message?: string;
+};
+
+type PendingSignIn = { device: string; at: number };
+
+function getPendingSignIn(): PendingSignIn | null {
+  const raw = readRaw<Partial<PendingSignIn> | null>(PENDING_KEY, null);
+  if (!raw || typeof raw.device !== "string" || raw.device === "") return null;
+  return { device: raw.device, at: typeof raw.at === "number" ? raw.at : 0 };
+}
+
+function setPendingSignIn(device: string): void {
+  writeRaw(PENDING_KEY, { device, at: Date.now() });
+}
+
+function clearPendingSignIn(): void {
+  removeRaw(PENDING_KEY);
+}
+
+async function pollSignIn(device: string): Promise<PollData | null> {
+  let res: Response;
+  try {
+    res = await fetch(`${SITE_URL}/oauth/poll?device=${encodeURIComponent(device)}`, { cache: "no-store" });
+  } catch {
+    return null;
+  }
+  if (!res.ok) return null;
+  try {
+    const data = (await res.json()) as PollData;
+    return data && typeof data === "object" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Сохранить вход на устройстве. */
+function storeSession(data: PollData): Account {
+  if (typeof data.refreshToken !== "string" || data.refreshToken === "") {
+    throw new Error(data.message || "Вход через Google не выполнен.");
+  }
+  const account: Account = {
+    email: typeof data.account?.email === "string" ? data.account.email : "",
+    name: typeof data.account?.name === "string" ? data.account.name : "",
+  };
+  try {
+    localStorage.setItem(REFRESH_KEY, data.refreshToken);
+  } catch {
+    throw new Error("Не удалось сохранить вход на устройстве.");
+  }
+  writeRaw(ACCOUNT_KEY, account);
+  tokenCache = null;
+  try {
+    window.dispatchEvent(new Event("pm:cloud-session"));
+  } catch {
+    // ignore
+  }
+  return account;
+}
+
+/**
+ * Завершить вход, начатый до перезапуска приложения или до возврата из браузера.
+ * Номер попытки входа хранится на устройстве, поэтому вход не теряется,
+ * если Android закрыл приложение, пока пользователь был в браузере.
+ */
+export async function resumePendingSignIn(): Promise<Account | null> {
+  if (isSignedIn()) {
+    clearPendingSignIn();
+    return null;
+  }
+  const pending = getPendingSignIn();
+  if (!pending) return null;
+  if (pending.at && Date.now() - pending.at > 12 * 60 * 1000) {
+    clearPendingSignIn();
+    return null;
+  }
+  const data = await pollSignIn(pending.device);
+  if (!data || data.status === "pending") return null;
+  clearPendingSignIn();
+  if (data.status === "ok" && typeof data.refreshToken === "string" && data.refreshToken) {
+    return storeSession(data);
+  }
+  return null;
+}
+
 /** Войти через Google: открыть страницу входа и дождаться ответа сайта приложения. */
 export async function signInWithGoogle(): Promise<Account> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     throw new Error("Нет интернета. Подключитесь к сети и попробуйте снова.");
   }
   const device = randomDeviceId();
+  setPendingSignIn(device);
   const startUrl = `${SITE_URL}/oauth/start?device=${device}`;
   let popup: Window | null = null;
   if (isTauri()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("open_external_url", { url: startUrl });
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_external_url", { url: startUrl });
+    } catch (e) {
+      clearPendingSignIn();
+      throw e;
+    }
   } else {
     popup = window.open(startUrl, "pm-google-signin", "width=520,height=700");
-    if (!popup) throw new Error("Окно входа не открылось. Разрешите всплывающие окна и попробуйте снова.");
+    if (!popup) {
+      clearPendingSignIn();
+      throw new Error("Окно входа не открылось. Разрешите всплывающие окна и попробуйте снова.");
+    }
   }
   const deadline = Date.now() + 5 * 60 * 1000;
   while (Date.now() < deadline) {
-    if (popup && popup.closed) throw new Error("Вход отменён: окно закрыто.");
     await sleep(1500);
-    let res: Response;
-    try {
-      res = await fetch(`${SITE_URL}/oauth/poll?device=${device}`, { cache: "no-store" });
-    } catch {
-      continue;
-    }
-    if (!res.ok) continue;
-    let data: {
-      status?: string;
-      refreshToken?: string;
-      account?: { email?: string; name?: string };
-      message?: string;
-    } = {};
-    try {
-      data = await res.json();
-    } catch {
-      continue;
-    }
-    if (data.status === "pending") continue;
-    if (data.status === "ok" && typeof data.refreshToken === "string" && data.refreshToken) {
-      const account: Account = {
-        email: typeof data.account?.email === "string" ? data.account.email : "",
-        name: typeof data.account?.name === "string" ? data.account.name : "",
-      };
-      try {
-        localStorage.setItem(REFRESH_KEY, data.refreshToken);
-      } catch {
-        throw new Error("Не удалось сохранить вход на устройстве.");
+    const pending = getPendingSignIn();
+    if (!pending || pending.device !== device) {
+      // Вход уже завершён при возврате в приложение (например, после перезапуска страницы).
+      if (isSignedIn()) {
+        const acc = getAccount();
+        if (acc) {
+          try {
+            if (popup && !popup.closed) popup.close();
+          } catch {
+            // ignore
+          }
+          return acc;
+        }
       }
-      writeRaw(ACCOUNT_KEY, account);
-      tokenCache = null;
+      throw new Error("Вход через Google не выполнен. Попробуйте ещё раз.");
+    }
+    const data = await pollSignIn(device);
+    if (!data || data.status === "pending") {
+      if (popup && popup.closed) {
+        clearPendingSignIn();
+        throw new Error("Вход отменён: окно закрыто.");
+      }
+      continue;
+    }
+    clearPendingSignIn();
+    if (data.status === "ok" && typeof data.refreshToken === "string" && data.refreshToken) {
+      const account = storeSession(data);
       try {
         if (popup && !popup.closed) popup.close();
       } catch {
@@ -355,6 +448,7 @@ export async function signInWithGoogle(): Promise<Account> {
     }
     throw new Error(data.message || "Вход через Google не выполнен.");
   }
+  clearPendingSignIn();
   throw new Error("Время на вход истекло. Попробуйте ещё раз.");
 }
 
