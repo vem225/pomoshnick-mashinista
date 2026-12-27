@@ -185,7 +185,10 @@ function TripReport({ trip }: { trip: Trip }) {
 
       <div className="report-group">
         <h4>Поездная работа</h4>
-        <ReportRow label="Откуда отправляемся" value={trip.work.departure || "—"} />
+        <ReportRow
+          label="Откуда отправляемся"
+          value={trip.work.departure || trip.start.departureStation || trip.work.stretchFrom || "—"}
+        />
         <ReportRow label="Номер поезда" value={trip.work.trainNumber || "—"} />
         {trip.work.trainWeight.trim() !== "" && (
           <ReportRow label="Вес поезда, т" value={trip.work.trainWeight} />
@@ -224,24 +227,8 @@ function TripReport({ trip }: { trip: Trip }) {
             />
           ),
         )}
-        {trip.work.permanentLimits.map((g) => (
-          <ReportRow
-            key={`permanent-${g.id}`}
-            label={`Постоянные ограничения: ${g.name || "—"}`}
-            value={
-              g.text
-                .split(/\r?\n/)
-                .map((line) => line.trim())
-                .filter(Boolean)
-                .join("; ") || "—"
-            }
-          />
-        ))}
-        {trip.work.speedLimits.trim() !== "" && (
-          <ReportRow label="Ограничения скорости" value={trip.work.speedLimits} />
-        )}
-        {trip.work.brakeTests.trim() !== "" && (
-          <ReportRow label="Пробы тормозов" value={trip.work.brakeTests} />
+        {trip.work.limitNotes.trim() !== "" && (
+          <ReportRow label="Ограничения скорости и пробы тормозов" value={trip.work.limitNotes} />
         )}
         {trip.work.remarks.trim() !== "" && (
           <ReportRow label="Замечания и приказы по поездке" value={trip.work.remarks} />

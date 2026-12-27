@@ -106,12 +106,10 @@ export type TripWork = {
   stretchFrom: string; // станция отправления перегона
   stretchTo: string; // станция назначения перегона
   routeVia: string; // id пути (через что едем), например «voskresensk»
-  permanentLimits: PermanentLimit[]; // постоянные ограничения: включённые группы
+  permanentLimits: PermanentLimit[]; // постоянные выписки скоростей: включённые группы
   stops: TripStop[]; // остановки в пути
-  speedLimits: string; // ограничения скорости (заметка)
-  speedLimitsMarks: HighlightMark[]; // цветовые выделения в ограничениях скорости
-  brakeTests: string; // пробы тормозов (заметка)
-  brakeTestsMarks: HighlightMark[]; // цветовые выделения в пробах тормозов
+  limitNotes: string; // ограничения скорости и пробы тормозов (одно поле)
+  limitNotesMarks: HighlightMark[]; // ручные цветовые выделения в поле ограничений и проб
   remarks: string; // замечания и приказы по поездке (заметка)
   trainWeight: string; // вес поезда, т
   trainLength: string; // длина поезда, усл. ваг.
@@ -374,6 +372,66 @@ export const MARK_COLORS = ["yellow", "green", "blue", "pink", "orange"] as cons
 export type MarkColor = (typeof MARK_COLORS)[number];
 export type HighlightMark = { start: number; end: number; color: MarkColor };
 
+/** Слова, по которым строка считается пробой тормозов и красится зелёным. */
+const BRAKE_WORD_RE = /(?:^|[^А-Яа-яЁёA-Za-z])(?:пт|зпт|проба)(?=$|[^А-Яа-яЁёA-Za-z])/i;
+
+/**
+ * Автоматическая раскраска строк поля «Ограничения и пробы».
+ * Розовый — строки из включённых постоянных выписок скоростей.
+ * Зелёный — строки со словами ПТ, ЗПТ, Проба, Проба тормозов.
+ * Жёлтый — всё, что вписано вручную.
+ */
+export function autoLimitMarks(value: string, permanentLines: string[]): HighlightMark[] {
+  const permanent = new Set(permanentLines.map((l) => l.trim().toLowerCase()).filter(Boolean));
+  const out: HighlightMark[] = [];
+  let pos = 0;
+  for (const raw of value.split("\n")) {
+    const lineStart = pos;
+    pos += raw.length + 1;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const start = lineStart + raw.indexOf(trimmed);
+    const end = start + trimmed.length;
+    const color: MarkColor = BRAKE_WORD_RE.test(trimmed)
+      ? "green"
+      : permanent.has(trimmed.toLowerCase())
+        ? "pink"
+        : "yellow";
+    out.push({ start, end, color });
+  }
+  return out;
+}
+
+/** Наложить ручные выделения поверх автоматических: ручные важнее. */
+export function mergeMarks(base: HighlightMark[], top: HighlightMark[]): HighlightMark[] {
+  if (top.length === 0) return base;
+  let out = base;
+  for (const t of top) {
+    const next: HighlightMark[] = [];
+    for (const m of out) {
+      if (m.end <= t.start || m.start >= t.end) {
+        next.push(m);
+        continue;
+      }
+      if (m.start < t.start) next.push({ ...m, end: t.start });
+      if (m.end > t.end) next.push({ ...m, start: t.end });
+    }
+    out = next;
+  }
+  const all = [...out, ...top].sort((a, b) => a.start - b.start);
+  const merged: HighlightMark[] = [];
+  for (const m of all) {
+    const last = merged[merged.length - 1];
+    if (last && m.start < last.end) continue;
+    if (last && last.color === m.color && m.start <= last.end) {
+      last.end = Math.max(last.end, m.end);
+      continue;
+    }
+    merged.push({ ...m });
+  }
+  return merged;
+}
+
 /** Выделения цвета: только допустимые цвета и диапазоны внутри текста. */
 function marks(value: unknown, length: number): HighlightMark[] {
   if (!Array.isArray(value)) return [];
@@ -437,9 +495,20 @@ function normalizeWork(value: unknown): TripWork {
   stops.forEach((stop, i) => {
     if (i !== stops.length - 1) stop.finalArrival = false;
   });
-  const speedLimits = text(w.speedLimits);
-  const brakeTests = text(w.brakeTests);
   const permanentLimits = normalizePermanentLimits(w.permanentLimits);
+  // Старые отдельные поля (ограничения скорости и пробы тормозов) сводим в одно.
+  const legacySpeed = text(w.speedLimits);
+  const legacyBrake = text(w.brakeTests);
+  let limitNotes = text(w.limitNotes);
+  if (!limitNotes.trim()) {
+    const parts: string[] = [];
+    for (const g of permanentLimits) if (g.text.trim()) parts.push(g.text.trim());
+    if (legacySpeed.trim()) parts.push(legacySpeed.trim());
+    if (legacyBrake.trim()) parts.push(legacyBrake.trim());
+    limitNotes = parts.join("\n");
+  } else if (legacyBrake.trim() && !limitNotes.includes(legacyBrake.trim())) {
+    limitNotes = `${limitNotes.replace(/\s+$/, "")}\n${legacyBrake.trim()}`;
+  }
   return {
     departure: text(w.departure),
     trainNumber: text(w.trainNumber),
@@ -448,10 +517,8 @@ function normalizeWork(value: unknown): TripWork {
     routeVia: text(w.routeVia),
     permanentLimits,
     stops,
-    speedLimits,
-    speedLimitsMarks: marks(w.speedLimitsMarks, speedLimits.length),
-    brakeTests,
-    brakeTestsMarks: marks(w.brakeTestsMarks, brakeTests.length),
+    limitNotes,
+    limitNotesMarks: marks(w.limitNotesMarks, limitNotes.length),
     remarks: text(w.remarks),
     trainWeight: text(w.trainWeight),
     trainLength: text(w.trainLength),
@@ -580,10 +647,8 @@ function buildEmptyTrip(id: string = newId()): Trip {
       routeVia: "",
       permanentLimits: [],
       stops: [],
-      speedLimits: "",
-      speedLimitsMarks: [],
-      brakeTests: "",
-      brakeTestsMarks: [],
+      limitNotes: "",
+      limitNotesMarks: [],
       remarks: "",
       trainWeight: "",
       trainLength: "",

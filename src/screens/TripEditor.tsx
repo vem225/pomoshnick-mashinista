@@ -22,6 +22,7 @@ import {
 } from "../lib/limitGroups";
 import {
   EXTRA_LABELS,
+  autoLimitMarks,
   createNewTrip,
   dwellMinutes,
   formatDuration,
@@ -1354,17 +1355,54 @@ function WorkTab({ trip, commit }: TabProps) {
       `work.stops.remove.${id}`,
     );
 
-  /** Включить или выключить группу постоянных ограничений в этой поездке. */
+  const textLines = (value: string) =>
+    value
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+  const appendLines = (current: string, add: string) => {
+    const have = new Set(textLines(current));
+    const missing = textLines(add).filter((l) => !have.has(l));
+    if (missing.length === 0) return current;
+    const base = current.replace(/\s+$/, "");
+    return base ? `${base}\n${missing.join("\n")}` : missing.join("\n");
+  };
+
+  const removeLines = (current: string, remove: string, keep: string[]) => {
+    const removeSet = new Set(textLines(remove));
+    const keepSet = new Set(keep);
+    return current
+      .split(/\r?\n/)
+      .filter((l) => {
+        const t = l.trim();
+        return !t || !removeSet.has(t) || keepSet.has(t);
+      })
+      .join("\n");
+  };
+
+  /** Включить или выключить постоянную выписку скоростей: её строки переносятся в поле ниже. */
   const togglePermanent = (group: { id: string; name: string; text: string }) =>
     commit((t) => {
       const has = t.work.permanentLimits.some((g) => g.id === group.id);
+      if (has) {
+        const remaining = t.work.permanentLimits.filter((g) => g.id !== group.id);
+        const keep = remaining.flatMap((g) => textLines(g.text));
+        return {
+          ...t,
+          work: {
+            ...t.work,
+            permanentLimits: remaining,
+            limitNotes: removeLines(t.work.limitNotes, group.text, keep),
+          },
+        };
+      }
       return {
         ...t,
         work: {
           ...t.work,
-          permanentLimits: has
-            ? t.work.permanentLimits.filter((g) => g.id !== group.id)
-            : [...t.work.permanentLimits, { id: group.id, name: group.name, text: group.text }],
+          permanentLimits: [...t.work.permanentLimits, { id: group.id, name: group.name, text: group.text }],
+          limitNotes: appendLines(t.work.limitNotes, group.text),
         },
       };
     }, `work.permanentLimits.${group.id}`);
@@ -1394,20 +1432,25 @@ function WorkTab({ trip, commit }: TabProps) {
       : [createLimitGroup(name, body), ...groups];
     setGroups(next);
     saveLimitGroups(next);
-    // Группа уже включена в эту поездку — обновляем её текст на месте.
+    // Группа уже включена в эту поездку — обновляем её строки и в поле ограничений.
     if (savedId && w.permanentLimits.some((g) => g.id === savedId)) {
-      commit(
-        (t) => ({
+      commit((t) => {
+        const prev = t.work.permanentLimits.find((g) => g.id === savedId);
+        if (!prev) return t;
+        const remaining = t.work.permanentLimits.filter((g) => g.id !== savedId);
+        const keep = remaining.flatMap((g) => textLines(g.text));
+        const cleaned = removeLines(t.work.limitNotes, prev.text, keep);
+        return {
           ...t,
           work: {
             ...t.work,
             permanentLimits: t.work.permanentLimits.map((g) =>
               g.id === savedId ? { ...g, name, text: body } : g,
             ),
+            limitNotes: appendLines(cleaned, body),
           },
-        }),
-        `work.permanentLimits.edit.${savedId}`,
-      );
+        };
+      }, `work.permanentLimits.edit.${savedId}`);
     }
     resetGroupForm();
   };
@@ -1426,6 +1469,18 @@ function WorkTab({ trip, commit }: TabProps) {
       .filter((p) => !groups.some((g) => g.id === p.id))
       .map((p) => ({ id: p.id, name: p.name || "Без названия", text: p.text, missing: true })),
   ];
+  const permanentLines = w.permanentLimits.flatMap((g) => textLines(g.text));
+  const startDeparture = trip.start.departureStation.trim();
+  const shoulder = findShoulder(w.stretchFrom, w.stretchTo);
+  const pickShoulder = (id: string) => {
+    const next = SHOULDERS.find((s) => s.id === id);
+    if (!next && id !== "") return;
+    if (id === "" || shoulder?.id === next?.id) {
+      setW({ stretchFrom: "", stretchTo: "", routeVia: "" }, "shoulder");
+      return;
+    }
+    setW({ stretchFrom: next!.from, stretchTo: next!.to, routeVia: "" }, "shoulder");
+  };
 
   return (
     <div className="stack">
@@ -1450,12 +1505,53 @@ function WorkTab({ trip, commit }: TabProps) {
           <label className="field">
             <span className="field-label">Откуда отправляемся</span>
             <input
-              value={w.departure}
+              value={w.departure || startDeparture}
               onChange={(e) => setW({ departure: e.target.value }, "departure")}
               placeholder="Например, Рыбное"
               maxLength={80}
             />
+            <p className="hint">
+              {startDeparture
+                ? "Станция подставляется из раздела «Начало». Здесь её можно поправить для этой поездки."
+                : "Укажите станцию отправления в разделе «Начало» — она появится здесь сама."}
+            </p>
           </label>
+          <label className="field">
+            <span className="field-label">Перегон</span>
+            <select
+              value={shoulder?.id ?? ""}
+              onChange={(e) => pickShoulder(e.target.value)}
+              aria-label="Перегон (плечо)"
+            >
+              <option value="">Не выбрано</option>
+              {SHOULDERS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.from} — {s.to}
+                </option>
+              ))}
+            </select>
+            <p className="hint">
+              Те же плечи, что в разделе «Перегон». Выбор переносится туда и обратно.
+            </p>
+          </label>
+          {shoulder && shoulder.variants.length > 0 && (
+            <div className="field">
+              <span className="field-label">Путь: через что поедете</span>
+              <div className="segments segments-wrap" role="group" aria-label="Путь: через что поедете">
+                {shoulder.variants.map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    className={`segment ${w.routeVia === v.id ? "active" : ""}`}
+                    aria-pressed={w.routeVia === v.id}
+                    onClick={() => setW({ routeVia: w.routeVia === v.id ? "" : v.id }, "routeVia")}
+                  >
+                    {v.title}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <label className="field">
             <span className="field-label">Номер поезда</span>
             <input
@@ -1655,30 +1751,6 @@ function WorkTab({ trip, commit }: TabProps) {
         <div className="card form">
           <h3>Ограничения скорости и пробы тормозов</h3>
 
-          {w.permanentLimits.length > 0 && (
-            <div className="field">
-              <span className="field-label">Постоянные ограничения</span>
-              <div className="perm-limits">
-                {w.permanentLimits.map((g) => (
-                  <div className="perm-limit" key={g.id}>
-                    <div className="perm-limit-head">
-                      <strong>{g.name || "Без названия"}</strong>
-                      <button
-                        type="button"
-                        className="btn icon"
-                        onClick={() => togglePermanent(g)}
-                        aria-label={`Выключить постоянные ограничения «${g.name}»`}
-                      >
-                        <CrossIcon size={16} />
-                      </button>
-                    </div>
-                    <p className="perm-limit-text">{g.text}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
           <button
             type="button"
             className="btn secondary btn-add perm-toggle"
@@ -1686,9 +1758,9 @@ function WorkTab({ trip, commit }: TabProps) {
             onClick={() => setLimitsOpen((v) => !v)}
           >
             <ChevronDownIcon size={18} />
-            <span>Постоянные ограничения</span>
+            <span>Постоянные выписки скоростей</span>
             {w.permanentLimits.length > 0 && (
-              <span className="perm-count" aria-label={`Включено групп: ${w.permanentLimits.length}`}>
+              <span className="perm-count" aria-label={`Включено выписок: ${w.permanentLimits.length}`}>
                 {w.permanentLimits.length}
               </span>
             )}
@@ -1697,8 +1769,8 @@ function WorkTab({ trip, commit }: TabProps) {
           {limitsOpen && (
             <div className="perm-panel">
               <p className="hint">
-                Группы постоянных ограничений, которые действуют на перегоне. Отметьте нужные — их текст
-                появится выше и попадёт в отчёт. Временные ограничения запишите в поле ниже.
+                Сохранённые выписки скоростей. Отметьте нужные — их строки перенесутся в поле ниже и станут
+                розовыми. Временные ограничения и пробы тормозов впишите там же вручную.
               </p>
 
               {allGroups.length === 0 ? (
@@ -1798,35 +1870,26 @@ function WorkTab({ trip, commit }: TabProps) {
           )}
 
           <div className="field">
-            <span className="field-label">Временные ограничения скорости</span>
+            <span className="field-label">Ограничения скорости и пробы тормозов</span>
             <HighlightTextarea
-              value={w.speedLimits}
-              marks={w.speedLimitsMarks}
+              value={w.limitNotes}
+              marks={w.limitNotesMarks}
+              baseMarks={autoLimitMarks(w.limitNotes, permanentLines)}
               onChange={(nextValue, nextMarks) =>
-                setW({ speedLimits: nextValue, speedLimitsMarks: nextMarks }, "speedLimits")
+                setW({ limitNotes: nextValue, limitNotesMarks: nextMarks }, "limitNotes")
               }
-              rows={5}
-              placeholder="Например: 142 км — 60 км/ч до отмены; кривая на 210 км — 80 км/ч"
-              ariaLabel="Ограничения скорости"
-            />
-          </div>
-          <div className="field">
-            <span className="field-label">Пробы тормозов</span>
-            <HighlightTextarea
-              value={w.brakeTests}
-              marks={w.brakeTestsMarks}
-              onChange={(nextValue, nextMarks) =>
-                setW({ brakeTests: nextValue, brakeTestsMarks: nextMarks }, "brakeTests")
+              rows={8}
+              placeholder={
+                "Например:\n142 км — 60 км/ч до отмены\n14:20, ст. Ожерелье — Проба тормозов, тормоза действуют"
               }
-              rows={5}
-              placeholder="Например: 14:20, ст. Ожерелье — сокращённое опробование, тормоза действуют"
-              ariaLabel="Пробы тормозов"
+              ariaLabel="Ограничения скорости и пробы тормозов"
             />
           </div>
           <p className="hint">
-            Постоянные ограничения включаются кнопкой выше и сохраняются вместе с поездкой. Чтобы выделить текст
-            цветом, выделите его в поле и нажмите кружок нужного цвета. Выделение сохраняется вместе с поездкой.
-            В отчёт текст попадает как обычно.
+            Цвета ставятся сами: розовый — строки из включённых постоянных выписок скоростей, жёлтый — то, что
+            вписали вручную, зелёный — строки со словами ПТ, ЗПТ, Проба или Проба тормозов. Пробу тормозов без
+            этих слов можно отметить синим: выделите текст и нажмите кружок цвета. Выделение сохраняется вместе с
+            поездкой и попадает в отчёт.
           </p>
         </div>
       )}

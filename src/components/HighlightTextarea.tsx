@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { MARK_COLORS, type HighlightMark, type MarkColor } from "../lib/trips";
+import { MARK_COLORS, mergeMarks, type HighlightMark, type MarkColor } from "../lib/trips";
 
 const MARK_BG: Record<MarkColor, string> = {
   yellow: "rgba(255, 224, 71, 0.85)",
@@ -102,6 +102,7 @@ function renderMirror(value: string, list: HighlightMark[]): ReactNode[] {
 export function HighlightTextarea({
   value,
   marks,
+  baseMarks = [],
   onChange,
   rows = 5,
   placeholder,
@@ -109,6 +110,8 @@ export function HighlightTextarea({
 }: {
   value: string;
   marks: HighlightMark[];
+  /** Автоматические цвета под ручными выделениями. */
+  baseMarks?: HighlightMark[];
   onChange: (nextValue: string, nextMarks: HighlightMark[]) => void;
   rows?: number;
   placeholder?: string;
@@ -144,7 +147,8 @@ export function HighlightTextarea({
     onChange(value, subtractRange(marks, start, end));
   };
 
-  const hasMarks = marks.length > 0;
+  const renderMarks = baseMarks.length > 0 ? mergeMarks(baseMarks, marks) : marks;
+  const hasMarks = renderMarks.length > 0;
 
   return (
     <div className="hl-field">
@@ -172,7 +176,7 @@ export function HighlightTextarea({
       </div>
       <div className="hl-editor">
         <div className="hl-mirror" aria-hidden="true" ref={mirrorRef}>
-          {renderMirror(value, marks)}
+          {renderMirror(value, renderMarks)}
         </div>
         <textarea
           ref={inputRef}
