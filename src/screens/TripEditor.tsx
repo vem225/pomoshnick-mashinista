@@ -26,7 +26,10 @@ import {
   dwellMinutes,
   formatDuration,
   formatReportAt,
+  driverDepotFor,
   isTripEmpty,
+  tripArrivalStation,
+  tripDepartureStation,
   loadTrips,
   saveTrips,
   meterFields,
@@ -48,6 +51,7 @@ import { HISTORY_LIMIT, loadTripHistory, removeTripHistory, saveTripHistory, typ
 import { formatMoney, loadEarnings, tripEarnings } from "../lib/earnings";
 import { newId } from "../lib/storage";
 import { DRIVER_ROLES, loadDriverProfile } from "../lib/settings";
+import { stationFromDepot } from "../lib/depots";
 import { SHOULDERS, findShoulder, formatKm } from "../lib/routes";
 import { SandTab } from "./SandTab";
 
@@ -82,7 +86,15 @@ export default function TripEditor({
 }) {
   const [initial] = useState(() => {
     const found = loadTrips().find((t) => t.id === tripId);
-    return { trip: found ?? createNewTrip(tripId), existed: found !== undefined };
+    if (!found) return { trip: createNewTrip(tripId), existed: false };
+    // Поездка туда без станции отправления: подставить по депо из «Настроек».
+    if (found.direction === "outbound" && !found.start.departureStation.trim()) {
+      const station = stationFromDepot(loadDriverProfile().depot);
+      if (station) {
+        return { trip: { ...found, start: { ...found.start, departureStation: station } }, existed: true };
+      }
+    }
+    return { trip: found, existed: true };
   });
   const [trip, setTrip] = useState<Trip>(initial.trip);
   const [history, setHistory] = useState<TripHistory>(() => loadTripHistory()[tripId] ?? { past: [], future: [] });
@@ -136,7 +148,14 @@ export default function TripEditor({
       onSwitch(target.id);
       return;
     }
-    const next = { ...createNewTrip(), direction: dir, pairId };
+    const base = createNewTrip();
+    let next: Trip = { ...base, direction: dir, pairId };
+    if (dir === "return") {
+      // Обратно: станции меняются местами с поездкой туда.
+      const from = cur.start.arrivalStation.trim() || cur.work.stretchTo.trim();
+      const to = cur.start.departureStation.trim() || cur.work.departure.trim() || cur.work.stretchFrom.trim();
+      next = { ...next, start: { ...next.start, departureStation: from, arrivalStation: to } };
+    }
     saveTrips([next, ...all]);
     onSwitch(next.id);
   };
@@ -434,6 +453,8 @@ function StartTab({ trip, commit }: TabProps) {
   };
 
   const crewEmpty = isPersonEmpty(start.crew.tchm) && isPersonEmpty(start.crew.tchmp);
+  const profile = loadDriverProfile();
+  const depotStation = stationFromDepot(profile.depot);
 
   return (
     <div className="stack">
@@ -448,6 +469,35 @@ function StartTab({ trip, commit }: TabProps) {
             aria-label="Дата и время явки"
           />
         </label>
+        <div className="grid-2">
+          <label className="field">
+            <span className="field-label">Станция отправления</span>
+            <input
+              value={start.departureStation}
+              onChange={(e) => setStart({ departureStation: e.target.value }, "departureStation")}
+              placeholder="Например, Рыбное"
+              maxLength={80}
+              aria-label="Станция отправления"
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Станция назначения</span>
+            <input
+              value={start.arrivalStation}
+              onChange={(e) => setStart({ arrivalStation: e.target.value }, "arrivalStation")}
+              placeholder="Например, Бекасово"
+              maxLength={80}
+              aria-label="Станция назначения"
+            />
+          </label>
+        </div>
+        {profile.depot.trim() !== "" && (
+          <p className="hint">
+            {depotStation
+              ? `Депо из «Настроек»: ${profile.depot.trim()} — станция ${depotStation}. Для поездки туда станция отправления подставляется сама.`
+              : `Депо из «Настроек»: ${profile.depot.trim()}. Станция не распознана — впишите её вручную.`}
+          </p>
+        )}
       </div>
 
       <div className="card form">
@@ -873,7 +923,6 @@ function AcceptanceTab({ trip, commit }: TabProps) {
               aria-label="ТА"
             >
               <option value="">Не выбрано</option>
-              <option value="pod-plomboy">Под пломбой</option>
               <option value="oplombirovana">Опломбирована</option>
               <option value="v-nalichii">В наличии</option>
               <option value="razoborudovana">Разоборудована</option>
@@ -928,8 +977,11 @@ function DocumentsTab({ trip, commit }: TabProps) {
     })),
   ];
   const myRole = DRIVER_ROLES.find((r) => r.id === profile.role)?.label ?? "";
-  // Станция отправления берётся из «Поездной работы»: откуда отправляемся или станция отправления перегона.
-  const autoStation = trip.work.departure.trim() || trip.work.stretchFrom.trim();
+  // Станции берутся из «Начала».
+  const autoDeparture = tripDepartureStation(trip);
+  const autoArrival = tripArrivalStation(trip);
+  const autoTchmDepot = driverDepotFor("tchm", profile);
+  const autoTchmpDepot = driverDepotFor("tchmp", profile);
 
   return (
     <div className="stack">
@@ -976,16 +1028,54 @@ function DocumentsTab({ trip, commit }: TabProps) {
 
       <div className="card form">
         <h3>Данные для документов</h3>
-        <label className="field">
-          <span className="field-label">Станция отправления</span>
-          <input
-            value={d.station || autoStation}
-            onChange={(e) => setD({ station: e.target.value }, "station")}
-            placeholder="Например, Рыбное"
-            maxLength={80}
-          />
-          <p className="hint">Подставляется из «Поездной работы»: «Откуда отправляемся» или станция отправления перегона. Здесь можно поправить для этой поездки.</p>
-        </label>
+        <div className="grid-2">
+          <label className="field">
+            <span className="field-label">Станция отправления</span>
+            <input
+              value={d.station || autoDeparture}
+              onChange={(e) => setD({ station: e.target.value }, "station")}
+              placeholder="Например, Рыбное"
+              maxLength={80}
+              aria-label="Станция отправления"
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Станция назначения</span>
+            <input
+              value={d.arrivalStation || autoArrival}
+              onChange={(e) => setD({ arrivalStation: e.target.value }, "arrivalStation")}
+              placeholder="Например, Бекасово"
+              maxLength={80}
+              aria-label="Станция назначения"
+            />
+          </label>
+        </div>
+        <p className="hint">Станции подставляются из раздела «Начало». Здесь их можно поправить для этой поездки.</p>
+        <div className="grid-2">
+          <label className="field">
+            <span className="field-label">Депо приписки машиниста</span>
+            <input
+              value={d.tchmDepot || autoTchmDepot}
+              onChange={(e) => setD({ tchmDepot: e.target.value }, "tchmDepot")}
+              placeholder="Например, ТЧЭ-38 Рыбное"
+              maxLength={80}
+              aria-label="Депо приписки машиниста"
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Депо приписки помощника</span>
+            <input
+              value={d.tchmpDepot || autoTchmpDepot}
+              onChange={(e) => setD({ tchmpDepot: e.target.value }, "tchmpDepot")}
+              placeholder="Например, ТЧЭ-38 Рыбное"
+              maxLength={80}
+              aria-label="Депо приписки помощника машиниста"
+            />
+          </label>
+        </div>
+        <p className="hint">
+          Своё депо приписки подставляется из «Настроек». Депо второго человека впишите здесь.
+        </p>
         <label className="field">
           <span className="field-label">Номер удостоверения</span>
           <input
@@ -1180,19 +1270,68 @@ function WorkTab({ trip, commit }: TabProps) {
   const setW = (patch: Partial<TripWork>, key: string) =>
     commit((t) => ({ ...t, work: { ...t.work, ...patch } }), `work.${key}`);
 
+  const departureStation = () =>
+    trip.start.departureStation.trim() || trip.work.departure.trim() || trip.work.stretchFrom.trim();
+
   const addStop = () => {
     const id = newId();
     commit(
-      (t) => ({
-        ...t,
-        work: {
-          ...t.work,
-          stops: [...t.work.stops, { id, name: "", arrival: "", departure: "", dwell: 0 }],
-        },
-      }),
+      (t) => {
+        const base =
+          t.work.stops.length === 0
+            ? [
+                {
+                  id: newId(),
+                  name: trip.start.departureStation.trim() || t.work.departure.trim() || t.work.stretchFrom.trim(),
+                  arrival: "",
+                  departure: "",
+                  dwell: 0,
+                  finalArrival: false,
+                },
+              ]
+            : t.work.stops.map((s, i) =>
+                i === t.work.stops.length - 1 ? { ...s, finalArrival: false } : s,
+              );
+        return {
+          ...t,
+          work: {
+            ...t.work,
+            stops: [
+              ...base,
+              { id, name: "", arrival: "", departure: "", dwell: 0, finalArrival: false },
+            ],
+          },
+        };
+      },
       `work.stops.add.${w.stops.length}`,
     );
   };
+
+  /** Первая остановка — станция отправления: меняем только время отправления. */
+  const setFirstDeparture = (value: string) =>
+    commit((t) => {
+      if (t.work.stops.length === 0) {
+        const name = t.start.departureStation.trim() || t.work.departure.trim() || t.work.stretchFrom.trim();
+        return {
+          ...t,
+          work: {
+            ...t.work,
+            stops: [
+              { id: newId(), name, arrival: "", departure: value, dwell: 0, finalArrival: false },
+            ],
+          },
+        };
+      }
+      return {
+        ...t,
+        work: {
+          ...t.work,
+          stops: t.work.stops.map((s, i) =>
+            i === 0 ? { ...s, departure: value, arrival: "" } : s,
+          ),
+        },
+      };
+    }, "work.stops.first.departure");
 
   const setStop = (id: string, patch: Partial<TripStop>, key: string) =>
     commit(
@@ -1380,13 +1519,36 @@ function WorkTab({ trip, commit }: TabProps) {
         <div className="card form">
           <h3>Остановки</h3>
           {w.stops.length === 0 ? (
-            <p className="hint">Остановок пока нет. Нажмите «Добавить остановку» и заполните поля.</p>
+            <div className="stop-card">
+              <div className="stop-head">
+                <strong>Остановка 1 · станция отправления</strong>
+              </div>
+              <div className="field">
+                <span className="field-label">Станция</span>
+                <div className="readonly-value" aria-label="Станция отправления">
+                  {departureStation() || "Не заполнена в разделе «Начало»"}
+                </div>
+              </div>
+              <label className="field">
+                <span className="field-label">Время отправления</span>
+                <input
+                  type="time"
+                  value=""
+                  onChange={(e) => setFirstDeparture(e.target.value)}
+                  aria-label="Остановка 1: время отправления"
+                />
+              </label>
+              <p className="hint">Первая остановка — станция отправления из «Начала». Время прибытия у неё не указывается.</p>
+            </div>
           ) : (
             <div className="stops-list">
               {w.stops.map((stop, i) => (
                 <div key={stop.id} className="stop-card">
                   <div className="stop-head">
-                    <strong>Остановка {i + 1}</strong>
+                    <strong>
+                      Остановка {i + 1}
+                      {i === 0 ? " · станция отправления" : ""}
+                    </strong>
                     <button
                       type="button"
                       className="btn icon"
@@ -1396,48 +1558,83 @@ function WorkTab({ trip, commit }: TabProps) {
                       <CrossIcon size={16} />
                     </button>
                   </div>
-                  <label className="field">
-                    <span className="field-label">Название остановки</span>
-                    <input
-                      value={stop.name}
-                      onChange={(e) => setStop(stop.id, { name: e.target.value }, "name")}
-                      placeholder="Например, Ожерелье"
-                      maxLength={80}
-                      aria-label={`Остановка ${i + 1}: название`}
-                    />
-                  </label>
-                  <div className="grid-2">
-                    <label className="field">
-                      <span className="field-label">Время прибытия</span>
+                  {i === 0 ? (
+                    <>
+                      <div className="field">
+                        <span className="field-label">Станция</span>
+                        <div className="readonly-value" aria-label="Станция отправления">
+                          {departureStation() || "Не заполнена в разделе «Начало»"}
+                        </div>
+                      </div>
+                      <label className="field">
+                        <span className="field-label">Время отправления</span>
+                        <input
+                          type="time"
+                          value={stop.departure}
+                          onChange={(e) => setFirstDeparture(e.target.value)}
+                          aria-label="Остановка 1: время отправления"
+                        />
+                      </label>
+                      <p className="hint">
+                        Первая остановка — станция отправления из «Начала». Время прибытия у неё не указывается.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <label className="field">
+                        <span className="field-label">Название остановки</span>
+                        <input
+                          value={stop.name}
+                          onChange={(e) => setStop(stop.id, { name: e.target.value }, "name")}
+                          placeholder="Например, Ожерелье"
+                          maxLength={80}
+                          aria-label={`Остановка ${i + 1}: название`}
+                        />
+                      </label>
+                      <div className="grid-2">
+                        <label className="field">
+                          <span className="field-label">Время прибытия</span>
+                          <input
+                            type="time"
+                            value={stop.arrival}
+                            onChange={(e) => setStopTime(stop, "arrival", e.target.value)}
+                            aria-label={`Остановка ${i + 1}: время прибытия`}
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field-label">Время отправления</span>
+                          <input
+                            type="time"
+                            value={stop.departure}
+                            onChange={(e) => setStopTime(stop, "departure", e.target.value)}
+                            aria-label={`Остановка ${i + 1}: время отправления`}
+                          />
+                        </label>
+                      </div>
+                      <label className="field">
+                        <span className="field-label">Сколько минут простоял</span>
+                        <input
+                          value={String(stop.dwell)}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
+                            setStop(stop.id, { dwell: digits === "" ? 0 : Number(digits) }, "dwell");
+                          }}
+                          inputMode="numeric"
+                          aria-label={`Остановка ${i + 1}: минут простоял`}
+                        />
+                      </label>
+                    </>
+                  )}
+                  {i === w.stops.length - 1 && i > 0 && (
+                    <label className="check-line">
                       <input
-                        type="time"
-                        value={stop.arrival}
-                        onChange={(e) => setStopTime(stop, "arrival", e.target.value)}
-                        aria-label={`Остановка ${i + 1}: время прибытия`}
+                        type="checkbox"
+                        checked={stop.finalArrival}
+                        onChange={(e) => setStop(stop.id, { finalArrival: e.target.checked }, "finalArrival")}
                       />
+                      <span>Окончательное прибытие</span>
                     </label>
-                    <label className="field">
-                      <span className="field-label">Время отправления</span>
-                      <input
-                        type="time"
-                        value={stop.departure}
-                        onChange={(e) => setStopTime(stop, "departure", e.target.value)}
-                        aria-label={`Остановка ${i + 1}: время отправления`}
-                      />
-                    </label>
-                  </div>
-                  <label className="field">
-                    <span className="field-label">Сколько минут простоял</span>
-                    <input
-                      value={String(stop.dwell)}
-                      onChange={(e) => {
-                        const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
-                        setStop(stop.id, { dwell: digits === "" ? 0 : Number(digits) }, "dwell");
-                      }}
-                      inputMode="numeric"
-                      aria-label={`Остановка ${i + 1}: минут простоял`}
-                    />
-                  </label>
+                  )}
                 </div>
               ))}
             </div>
@@ -1446,7 +1643,11 @@ function WorkTab({ trip, commit }: TabProps) {
             <PlusIcon size={18} />
             <span>Добавить остановку</span>
           </button>
-          <p className="hint">Минуты простоя считаются сами по времени прибытия и отправления. Можно поправить вручную.</p>
+          <p className="hint">
+            Первая остановка — станция отправления из «Начала», у неё только время отправления. Минуты простоя
+            считаются сами по времени прибытия и отправления, их можно поправить вручную. Галочка «Окончательное
+            прибытие» стоит у последней остановки.
+          </p>
         </div>
       )}
 

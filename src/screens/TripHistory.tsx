@@ -7,8 +7,11 @@ import {
   GROUP_AXES,
   formatReportAt,
   formatTripDate,
+  driverDepotFor,
   loadTrips,
   splitReportAt,
+  tripArrivalStation,
+  tripDepartureStation,
   meterFields,
   saveTrips,
   type Check,
@@ -28,7 +31,6 @@ function mark(value: Check | "warn"): string {
 
 const TA_LABELS: Record<TaState, string> = {
   "": "—",
-  "pod-plomboy": "Под пломбой",
   oplombirovana: "Опломбирована",
   "v-nalichii": "В наличии",
   razoborudovana: "Разоборудована",
@@ -108,6 +110,8 @@ function TripReport({ trip }: { trip: Trip }) {
         <h4>Начало</h4>
         <ReportRow label="Поездка" value={trip.direction === "return" ? "Обратно" : "Туда"} />
         <ReportRow label="Дата и время явки" value={formatReportAt(s.reportAt) || "—"} />
+        <ReportRow label="Станция отправления" value={s.departureStation || "—"} />
+        <ReportRow label="Станция назначения" value={s.arrivalStation || "—"} />
         <ReportRow label="ТЧМ" value={crewPersonText(s.crew.tchm.name, s.crew.tchm.tab) || "—"} />
         <ReportRow label="ТЧМП" value={crewPersonText(s.crew.tchmp.name, s.crew.tchmp.tab) || "—"} />
         {s.crew.extra.map((person, i) => (
@@ -157,7 +161,19 @@ function TripReport({ trip }: { trip: Trip }) {
         <ReportRow label="Путь, на котором стоите" value={trip.documents.track || "—"} />
         <ReportRow
           label="Станция отправления"
-          value={trip.documents.station || trip.work.departure.trim() || trip.work.stretchFrom.trim() || "—"}
+          value={trip.documents.station || tripDepartureStation(trip) || "—"}
+        />
+        <ReportRow
+          label="Станция назначения"
+          value={trip.documents.arrivalStation || tripArrivalStation(trip) || "—"}
+        />
+        <ReportRow
+          label="Депо приписки машиниста"
+          value={trip.documents.tchmDepot || driverDepotFor("tchm", profile) || "—"}
+        />
+        <ReportRow
+          label="Депо приписки помощника"
+          value={trip.documents.tchmpDepot || driverDepotFor("tchmp", profile) || "—"}
         />
         <ReportRow
           label="Номер удостоверения"
@@ -191,13 +207,23 @@ function TripReport({ trip }: { trip: Trip }) {
           const variant = shoulder?.variants.find((v) => v.id === trip.work.routeVia);
           return variant ? <ReportRow label="Путь" value={variant.title} /> : null;
         })()}
-        {trip.work.stops.map((stop, i) => (
-          <ReportRow
-            key={stop.id || i}
-            label={`Остановка ${i + 1}: ${stop.name || "—"}`}
-            value={`приб. ${stop.arrival || "—"}, отпр. ${stop.departure || "—"}, простой ${stop.dwell} мин`}
-          />
-        ))}
+        {trip.work.stops.map((stop, i) =>
+          i === 0 ? (
+            <ReportRow
+              key={stop.id || i}
+              label={`Остановка 1 (отправление): ${tripDepartureStation(trip) || stop.name || "—"}`}
+              value={`отпр. ${stop.departure || "—"}`}
+            />
+          ) : (
+            <ReportRow
+              key={stop.id || i}
+              label={`Остановка ${i + 1}: ${stop.name || "—"}`}
+              value={`приб. ${stop.arrival || "—"}, отпр. ${stop.departure || "—"}, простой ${stop.dwell} мин${
+                stop.finalArrival ? ", окончательное прибытие" : ""
+              }`}
+            />
+          ),
+        )}
         {trip.work.permanentLimits.map((g) => (
           <ReportRow
             key={`permanent-${g.id}`}

@@ -1,5 +1,6 @@
 import { loadData, newId, saveData } from "./storage";
-import { loadDriverProfile } from "./settings";
+import { loadDriverProfile, type DriverProfile } from "./settings";
+import { stationFromDepot } from "./depots";
 
 export type Check = "ok" | "bad" | null;
 
@@ -30,6 +31,8 @@ export type TripCrew = {
 
 export type TripStart = {
   reportAt: string; // YYYY-MM-DDTHH:mm — дата и время явки
+  departureStation: string; // станция отправления
+  arrivalStation: string; // станция назначения
   sections: number; // количество секций, 1..4
   smeSections: number; // количество секций СМЕ, 1..4 (когда включено СМЕ)
   crew: TripCrew;
@@ -46,7 +49,7 @@ export type TripEnd = {
 };
 
 /** Состояние ТА. Пустая строка — не выбрано. */
-export type TaState = "" | "pod-plomboy" | "oplombirovana" | "v-nalichii" | "razoborudovana";
+export type TaState = "" | "oplombirovana" | "v-nalichii" | "razoborudovana";
 
 export type TripAcceptance = {
   journalChecked: Check;
@@ -86,6 +89,7 @@ export type TripStop = {
   arrival: string; // время прибытия, HH:MM
   departure: string; // время отправления, HH:MM
   dwell: number; // минут простоял
+  finalArrival: boolean; // окончательное прибытие (только у последней остановки)
 };
 
 /** Включённая группа постоянных ограничений скорости (снимок текста на момент включения). */
@@ -146,7 +150,10 @@ export type TripSurrender = {
 /** Получение документов: справочные сведения для оформления документов. */
 export type TripDocuments = {
   track: string; // путь, на котором стоит локомотив (только вручную)
-  station: string; // станция отправления (подставляется из «Поездной работы»)
+  station: string; // станция отправления (подставляется из «Начала»)
+  arrivalStation: string; // станция назначения (подставляется из «Начала»)
+  tchmDepot: string; // депо приписки машиниста (своё подставляется из «Настроек»)
+  tchmpDepot: string; // депо приписки помощника машиниста
   licenseNumber: string; // номер удостоверения
   offShoes: Check; // съезжали с тормозных башмаков
   onAir: Check; // брали локомотив на воздух
@@ -293,7 +300,16 @@ export function emptyPassenger(): TripPassenger {
 }
 
 export function emptyDocuments(): TripDocuments {
-  return { track: "", station: "", licenseNumber: "", offShoes: null, onAir: null };
+  return {
+    track: "",
+    station: "",
+    arrivalStation: "",
+    tchmDepot: "",
+    tchmpDepot: "",
+    licenseNumber: "",
+    offShoes: null,
+    onAir: null,
+  };
 }
 
 function normalizeDocuments(value: unknown): TripDocuments {
@@ -301,10 +317,32 @@ function normalizeDocuments(value: unknown): TripDocuments {
   return {
     track: text(d.track),
     station: text(d.station),
+    arrivalStation: text(d.arrivalStation),
+    tchmDepot: text(d.tchmDepot),
+    tchmpDepot: text(d.tchmpDepot),
     licenseNumber: text(d.licenseNumber),
     offShoes: check(d.offShoes),
     onAir: check(d.onAir),
   };
+}
+
+/** Станция отправления поездки: из «Начала», затем из «Поездной работы». */
+export function tripDepartureStation(trip: Trip): string {
+  return (
+    trip.start.departureStation.trim() ||
+    trip.work.departure.trim() ||
+    trip.work.stretchFrom.trim()
+  );
+}
+
+/** Станция назначения поездки: из «Начала», затем из перегона. */
+export function tripArrivalStation(trip: Trip): string {
+  return trip.start.arrivalStation.trim() || trip.work.stretchTo.trim();
+}
+
+/** Депо приписки машиниста: своё — из «Настроек», второе — вручную. */
+export function driverDepotFor(role: "tchm" | "tchmp", profile: DriverProfile): string {
+  return profile.role === role ? profile.depot.trim() : "";
 }
 
 export function emptySurrender(): TripSurrender {
@@ -392,7 +430,12 @@ function normalizeWork(value: unknown): TripWork {
       arrival: text(s.arrival),
       departure: text(s.departure),
       dwell: count(s.dwell),
+      finalArrival: s.finalArrival === true,
     };
+  });
+  // Окончательное прибытие бывает только у последней остановки.
+  stops.forEach((stop, i) => {
+    if (i !== stops.length - 1) stop.finalArrival = false;
   });
   const speedLimits = text(w.speedLimits);
   const brakeTests = text(w.brakeTests);
@@ -471,11 +514,16 @@ export function createEmptyTrip(id: string = newId()): Trip {
 export function createNewTrip(id: string = newId()): Trip {
   const trip = buildEmptyTrip(id);
   const profile = loadDriverProfile();
+  // Поездка туда: станция отправления — по депо приписки из «Настроек».
+  const station = stationFromDepot(profile.depot);
+  const withStation: Trip = station
+    ? { ...trip, start: { ...trip.start, departureStation: station } }
+    : trip;
   const me: CrewPerson = { name: profile.name.trim(), tab: profile.tab.trim() };
-  if (!me.name && !me.tab) return trip;
+  if (!me.name && !me.tab) return withStation;
   const crew: TripCrew =
-    profile.role === "tchmp" ? { ...trip.start.crew, tchmp: me } : { ...trip.start.crew, tchm: me };
-  return { ...trip, start: { ...trip.start, crew } };
+    profile.role === "tchmp" ? { ...withStation.start.crew, tchmp: me } : { ...withStation.start.crew, tchm: me };
+  return { ...withStation, start: { ...withStation.start, crew } };
 }
 
 function buildEmptyTrip(id: string = newId()): Trip {
@@ -488,6 +536,8 @@ function buildEmptyTrip(id: string = newId()): Trip {
     direction: "outbound",
     start: {
       reportAt: "",
+      departureStation: "",
+      arrivalStation: "",
       sections: 2,
       smeSections: 2,
       crew: { tchm: emptyPerson(), tchmp: emptyPerson(), extra: [] },
@@ -555,10 +605,14 @@ export function normalizeTrip(raw: unknown): Trip {
   const rAcc = (r.acceptance && typeof r.acceptance === "object" ? r.acceptance : {}) as Record<string, unknown>;
   const extra = Array.isArray(rCrew.extra) ? rCrew.extra.slice(0, EXTRA_LABELS.length).map(person) : [];
   const taRaw = text(rAcc.ta);
+  // Старый вариант «Под пломбой» убран: он совпадает с «Опломбирована».
   const ta: TaState =
-    taRaw === "pod-plomboy" || taRaw === "oplombirovana" || taRaw === "v-nalichii" || taRaw === "razoborudovana"
-      ? taRaw
-      : "";
+    taRaw === "pod-plomboy" || taRaw === "oplombirovana"
+      ? "oplombirovana"
+      : taRaw === "v-nalichii" || taRaw === "razoborudovana"
+        ? taRaw
+        : "";
+  const rWork = (r.work && typeof r.work === "object" ? r.work : {}) as Record<string, unknown>;
   const legacyDate = text(rStart.date) || text(r.date);
   const legacyTime = text(rStart.reportTime);
   const reportAt = text(rStart.reportAt) || (legacyDate ? `${legacyDate}T${legacyTime || "00:00"}` : "");
@@ -570,6 +624,9 @@ export function normalizeTrip(raw: unknown): Trip {
     direction: normalizeDirection(r.direction),
     start: {
       reportAt,
+      departureStation:
+        text(rStart.departureStation) || text(rWork.departure) || text(rWork.stretchFrom),
+      arrivalStation: text(rStart.arrivalStation) || text(rWork.stretchTo),
       sections: sectionsCount(rStart.sections),
       smeSections: sectionsCount(rStart.smeSections),
       crew: { tchm: person(rCrew.tchm), tchmp: person(rCrew.tchmp), extra },
