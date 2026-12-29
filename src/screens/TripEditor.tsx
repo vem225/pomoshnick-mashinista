@@ -59,6 +59,7 @@ import {
   clipsToLines,
   parseSpeedPdf,
   selectRouteClips,
+  transferLines,
   tripWaypoints,
 } from "../lib/speedImport";
 import {
@@ -1517,13 +1518,13 @@ function WorkTab({ trip, commit }: TabProps) {
       const has = t.work.permanentLimits.some((g) => g.id === group.id);
       if (has) {
         const remaining = t.work.permanentLimits.filter((g) => g.id !== group.id);
-        const keep = remaining.flatMap((g) => textLines(g.text));
+        const keep = remaining.flatMap((g) => transferLines(g.text));
         return {
           ...t,
           work: {
             ...t.work,
             permanentLimits: remaining,
-            limitNotes: removeLines(t.work.limitNotes, group.text, keep),
+            limitNotes: removeLines(t.work.limitNotes, transferLines(group.text).join("\n"), keep),
           },
         };
       }
@@ -1532,7 +1533,7 @@ function WorkTab({ trip, commit }: TabProps) {
         work: {
           ...t.work,
           permanentLimits: [...t.work.permanentLimits, { id: group.id, name: group.name, text: group.text }],
-          limitNotes: appendLines(t.work.limitNotes, group.text),
+          limitNotes: appendLines(t.work.limitNotes, transferLines(group.text).join("\n")),
         },
       };
     }, `work.permanentLimits.${group.id}`);
@@ -1568,8 +1569,8 @@ function WorkTab({ trip, commit }: TabProps) {
         const prev = t.work.permanentLimits.find((g) => g.id === savedId);
         if (!prev) return t;
         const remaining = t.work.permanentLimits.filter((g) => g.id !== savedId);
-        const keep = remaining.flatMap((g) => textLines(g.text));
-        const cleaned = removeLines(t.work.limitNotes, prev.text, keep);
+        const keep = remaining.flatMap((g) => transferLines(g.text));
+        const cleaned = removeLines(t.work.limitNotes, transferLines(prev.text).join("\n"), keep);
         return {
           ...t,
           work: {
@@ -1577,7 +1578,7 @@ function WorkTab({ trip, commit }: TabProps) {
             permanentLimits: t.work.permanentLimits.map((g) =>
               g.id === savedId ? { ...g, name, text: body } : g,
             ),
-            limitNotes: appendLines(cleaned, body),
+            limitNotes: appendLines(cleaned, transferLines(body).join("\n")),
           },
         };
       }, `work.permanentLimits.edit.${savedId}`);
@@ -1607,7 +1608,7 @@ function WorkTab({ trip, commit }: TabProps) {
     resetGroupForm();
     commit((t) => {
       if (t.work.permanentLimits.length === 0) return t;
-      const removed = t.work.permanentLimits.flatMap((g) => textLines(g.text));
+      const removed = t.work.permanentLimits.flatMap((g) => transferLines(g.text));
       return {
         ...t,
         work: {
@@ -1625,7 +1626,7 @@ function WorkTab({ trip, commit }: TabProps) {
       .filter((p) => !groups.some((g) => g.id === p.id))
       .map((p) => ({ id: p.id, name: p.name || "Без названия", text: p.text, missing: true })),
   ];
-  const permanentLines = w.permanentLimits.flatMap((g) => textLines(g.text));
+  const permanentLines = w.permanentLimits.flatMap((g) => transferLines(g.text));
   const startDeparture = trip.start.departureStation.trim();
   const shoulder = findShoulder(w.stretchFrom, w.stretchTo);
   const pickShoulder = (id: string) => {
@@ -1667,17 +1668,15 @@ function WorkTab({ trip, commit }: TabProps) {
       }
 
       const route = clipsToLines(clips, w.emptyWagons);
-      // Из проб тормозов берём только первую по ходу от станции отправления.
-      const firstBrake = route.brakeLines.slice(0, 1);
-      const nonBrake = route.lines.slice(0, route.lines.length - route.brakeLines.length);
-      const lines = [...nonBrake, ...firstBrake];
-      if (lines.length === 0) {
+      if (route.lines.length === 0) {
         setImportMsg({ ok: false, text: "По выбранному перегону в PDF нет данных." });
         return;
       }
 
       const name = `${comboFrom} — ${comboTo}`;
-      const body = lines.join("\n").slice(0, LIMIT_GROUP_TEXT_MAX);
+      // В группе — полный текст, в поле поездки — короткий (проба тормозов: «N км ПТ — N км/ч»).
+      const body = route.lines.join("\n").slice(0, LIMIT_GROUP_TEXT_MAX);
+      const transferBody = route.transferLines.join("\n");
       const now = new Date().toISOString();
       const key = name.trim().toLowerCase();
       const next = [...groups];
@@ -1697,19 +1696,19 @@ function WorkTab({ trip, commit }: TabProps) {
         (t) => {
           const prev = t.work.permanentLimits.find((g) => g.id === saved.id);
           const remaining = t.work.permanentLimits.filter((g) => g.id !== saved.id);
-          const keep = remaining.flatMap((g) => textLines(g.text));
+          const keep = remaining.flatMap((g) => transferLines(g.text));
           let notes = t.work.limitNotes;
-          if (prev) notes = removeLines(notes, prev.text, keep);
-          // Старый формат импорта: убрать прежние строки «N км — ПТ» по этим километрам.
+          if (prev) notes = removeLines(notes, transferLines(prev.text).join("\n"), keep);
+          // Старый формат импорта: убрать прежние строки «N км — ПТ» и «N км ПТ — ...» по этим километрам.
           const kms = new Set(route.brakeKms);
           notes = notes
             .split(/\r?\n/)
             .filter((line) => {
-              const m = /^(\d+(?:[,.]\d+)?)\s*км\s*[—–-]\s*ПТ(?:\s|$)/i.exec(line.trim());
+              const m = /^(\d+(?:[,.]\d+)?)\s*км\s*(?:[—–-]\s*)?ПТ(?=$|[\s—–-])/i.exec(line.trim());
               return !(m && kms.has(m[1]));
             })
             .join("\n");
-          notes = appendLines(notes, body);
+          notes = appendLines(notes, transferBody);
           return {
             ...t,
             work: {
@@ -1725,7 +1724,7 @@ function WorkTab({ trip, commit }: TabProps) {
         `work.speedImport.${saved.id}`,
       );
 
-      const brakeText = firstBrake.length > 0 ? firstBrake[0] : "нет";
+      const brakeText = route.brakeLines[0] ?? "нет";
       setImportMsg({
         ok: true,
         text: `Выписка «${name}» ${idx >= 0 ? "обновлена" : "добавлена"} и перенесена в поле ниже. Проба тормозов: ${brakeText}.`,
@@ -2107,6 +2106,9 @@ function WorkTab({ trip, commit }: TabProps) {
               </p>
 
               <div className="speed-import">
+                <p className="hint">
+                  Пока поддерживается только перегон Рыбное — Бекасово (через Воскресенск).
+                </p>
                 <input
                   ref={importInputRef}
                   type="file"

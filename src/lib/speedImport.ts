@@ -11,7 +11,11 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-export type BrakeTest = { km: string; ord: number };
+export type BrakeTest = {
+  km: string;
+  ord: number;
+  rows: { speed: string; dist: string }[];
+};
 
 export type SpeedLeg = {
   type: "leg";
@@ -320,7 +324,19 @@ function parseSection(sec: RawSection): SpeedSection {
     for (const t of row.mid) {
       if (PT_RE.test(t)) {
         const km = extractBrakeKm(t);
-        if (km) brakes.push({ km, ord: idx });
+        if (km) {
+          const speed = /(\d+(?:[,.]\d+)?)\s*км\/ч/i.exec(t)?.[1] ?? "";
+          const dist = /(\d+(?:[,.]\d+)?)\s*м(?:\s|$)/i.exec(t)?.[1] ?? "";
+          const row = speed || dist ? { speed, dist } : null;
+          const exist = brakes.find((b) => b.km === km);
+          if (exist) {
+            if (row && !exist.rows.some((r) => r.speed === row.speed && r.dist === row.dist)) {
+              exist.rows.push(row);
+            }
+          } else {
+            brakes.push({ km, ord: idx, rows: row ? [row] : [] });
+          }
+        }
         continue;
       }
       if (MARKER_RE.test(t)) {
@@ -589,19 +605,57 @@ function formatStation(st: SpeedStation, emptyWagons: boolean): string {
   return `Станция ${st.name}${tail.length > 0 ? `: ${tail.join("; ")}` : ""}`;
 }
 
-/** Строки раздела для поля «Ограничения и пробы». */
+/** Полная строка пробы тормозов (так она хранится в группе). */
+function formatBrakeFull(b: BrakeTest): string {
+  const parts = b.rows.map((r) =>
+    [r.speed ? `${r.speed} км/ч` : "", r.dist ? `${r.dist} м` : ""].filter(Boolean).join(" – "),
+  );
+  return `${b.km} км — ПТ${parts.length > 0 ? `: ${parts.join("; ")}` : ""}`;
+}
+
+const BRAKE_FULL_RE = /^(\d+(?:[,.]\d+)?)\s*км\s*[—–-]\s*ПТ(?::\s*(.*))?$/i;
+
+/** Короткая строка пробы тормозов для переноса в поле: «145,5 км ПТ — 60/50/40 км/ч». */
+export function compactBrakeLine(line: string): string {
+  const m = BRAKE_FULL_RE.exec(line.trim());
+  if (!m) return line.trim();
+  const speeds: string[] = [];
+  const re = /(\d+(?:[,.]\d+)?)\s*км\/ч/g;
+  let sm: RegExpExecArray | null;
+  while ((sm = re.exec(m[2] ?? "")) !== null) {
+    if (!speeds.includes(sm[1])) speeds.push(sm[1]);
+  }
+  return `${m[1]} км ПТ${speeds.length > 0 ? ` — ${speeds.join("/")} км/ч` : ""}`;
+}
+
+/** Строки группы в коротком виде для поля «Ограничения и пробы». */
+export function transferLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map(compactBrakeLine);
+}
+
+/** Строки раздела для поля «Ограничения и пробы»: пробы тормозов на своих местах по порядку. */
 export function formatSectionLines(section: SpeedSection, emptyWagons: boolean): string[] {
-  const lines: string[] = [];
+  type Item = { ord: number; text: string; brake: boolean };
+  const items: Item[] = [];
   for (const e of section.entries) {
-    lines.push(e.type === "leg" ? formatLeg(e, emptyWagons) : formatStation(e, emptyWagons));
+    items.push({
+      ord: e.ord,
+      text: e.type === "leg" ? formatLeg(e, emptyWagons) : formatStation(e, emptyWagons),
+      brake: false,
+    });
   }
   const seen = new Set<string>();
   for (const b of section.brakes) {
     if (seen.has(b.km)) continue;
     seen.add(b.km);
-    lines.push(`${b.km} км — ПТ`);
+    items.push({ ord: b.ord, text: formatBrakeFull(b), brake: true });
   }
-  return lines;
+  items.sort((a, b) => a.ord - b.ord);
+  return items.map((i) => i.text);
 }
 
 function normStation(value: string): string {
@@ -746,28 +800,46 @@ function clipSection(clip: RouteClip): ClippedSection {
   };
 }
 
-/** Текст готовой выписки по маршруту поездки и отдельные строки проб тормозов. */
+/**
+ * Готовая выписка по маршруту поездки.
+ * lines — полный текст для группы, transferLines — короткий текст для поля.
+ * Берётся только первая по ходу проба тормозов, на своём месте по порядку.
+ */
 export function clipsToLines(
   clips: RouteClip[],
   emptyWagons: boolean,
-): { lines: string[]; brakeKms: string[]; brakeLines: string[] } {
-  const lines: string[] = [];
+): { lines: string[]; transferLines: string[]; brakeKms: string[]; brakeLines: string[] } {
+  type Item = { key: number; full: string; short: string; brake: boolean };
+  const items: Item[] = [];
   const brakeKms: string[] = [];
   const brakeLines: string[] = [];
   const seen = new Set<string>();
-  for (const clip of clips) {
+  clips.forEach((clip, clipIdx) => {
     const { entries, brakes } = clipSection(clip);
+    const base = clipIdx * 100000;
     for (const e of entries) {
-      lines.push(e.type === "leg" ? formatLeg(e, emptyWagons) : formatStation(e, emptyWagons));
+      const text = e.type === "leg" ? formatLeg(e, emptyWagons) : formatStation(e, emptyWagons);
+      items.push({ key: base + e.ord, full: text, short: text, brake: false });
     }
     for (const b of brakes) {
       if (seen.has(b.km)) continue;
       seen.add(b.km);
       brakeKms.push(b.km);
-      brakeLines.push(`${b.km} км — ПТ`);
+      const full = formatBrakeFull(b);
+      const short = compactBrakeLine(full);
+      brakeLines.push(short);
+      items.push({ key: base + b.ord, full, short, brake: true });
     }
-  }
-  return { lines: [...lines, ...brakeLines], brakeKms, brakeLines };
+  });
+  items.sort((a, b) => a.key - b.key);
+  const firstBrake = items.findIndex((i) => i.brake);
+  const kept = items.filter((it, idx) => !it.brake || idx === firstBrake);
+  return {
+    lines: kept.map((i) => i.full),
+    transferLines: kept.map((i) => i.short),
+    brakeKms,
+    brakeLines,
+  };
 }
 
 /** Уникальные километры проб тормозов раздела (для проверки без форматирования). */
