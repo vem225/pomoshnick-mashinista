@@ -449,6 +449,14 @@ function StartTab({ trip, commit }: TabProps) {
             tchmp: { name: crew.tchmpName, tab: crew.tchmpTab },
           },
         },
+        documents:
+          crew.depot.trim() !== ""
+            ? {
+                ...t.documents,
+                tchmDepot: crew.depot.trim(),
+                tchmpDepot: crew.depot.trim(),
+              }
+            : t.documents,
       }),
       `crew.apply.${crew.id}`,
     );
@@ -1402,6 +1410,7 @@ function WorkTab({ trip, commit }: TabProps) {
   const [groupId, setGroupId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState("");
   const [groupText, setGroupText] = useState("");
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const setTrainNum = (field: "trainWeight" | "trainLength", value: string) => {
     const clean = value.replace(/[^\d.,]/g, "").slice(0, 9);
     setW({ [field]: clean }, field);
@@ -2217,7 +2226,32 @@ function WorkTab({ trip, commit }: TabProps) {
                             </div>
                           )}
                         </div>
-                        <p className="perm-group-text">{g.text}</p>
+                        {(() => {
+                          const lines = g.text.split(/\r?\n/).filter((l) => l.trim());
+                          const expanded = expandedGroups.has(g.id);
+                          const shown = expanded || lines.length <= 5 ? lines : lines.slice(0, 5);
+                          return (
+                            <>
+                              <p className="perm-group-text">{shown.join("\n")}</p>
+                              {lines.length > 5 && (
+                                <button
+                                  type="button"
+                                  className="link-btn"
+                                  onClick={() =>
+                                    setExpandedGroups((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(g.id)) next.delete(g.id);
+                                      else next.add(g.id);
+                                      return next;
+                                    })
+                                  }
+                                >
+                                  {expanded ? "Свернуть" : `Развернуть (${lines.length - 5} ещё)`}
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()}
                         {g.missing && (
                           <span className="perm-group-note">
                             Группы нет в списке — ограничение сохранено в поездке.
@@ -2294,11 +2328,54 @@ function WorkTab({ trip, commit }: TabProps) {
               ariaLabel="Ограничения скорости и пробы тормозов"
             />
           </div>
+          {w.limitNotes.trim() !== "" && (
+            <div className="limit-checks">
+              <span className="field-label">Проследование ограничений</span>
+              {w.limitNotes
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((line, i) => {
+                  const when = w.limitChecked?.[line];
+                  const checked = Boolean(when);
+                  return (
+                    <label className="check-line" key={`${i}-${line}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          const next = { ...(w.limitChecked || {}) };
+                          if (checked) delete next[line];
+                          else
+                            next[line] = new Date().toLocaleTimeString("ru-RU", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            });
+                          setW({ limitChecked: next }, "limitChecked");
+                        }}
+                        aria-label={`Проследовали: ${line}`}
+                      />
+                      <span
+                        style={{
+                          textDecoration: checked ? "line-through" : "none",
+                          opacity: checked ? 0.65 : 1,
+                        }}
+                      >
+                        {line}
+                      </span>
+                      {checked && <span className="muted"> — {when}</span>}
+                    </label>
+                  );
+                })}
+            </div>
+          )}
           <p className="hint">
-            Цвета ставятся сами: розовый — строки из включённых постоянных выписок скоростей, жёлтый — то, что
-            вписали вручную, зелёный — строки со словами ПТ, ЗПТ, Проба или Проба тормозов. Пробу тормозов без
-            этих слов можно отметить синим: выделите текст и нажмите кружок цвета. Выделение сохраняется вместе с
-            поездкой и попадает в отчёт.
+            Цвета ставятся сами: розовый — километры, пикеты и скорости в строках из включённых постоянных выписок
+            скоростей; синий — ограничения по станции и по перегону; зелёный — строки со словами ПТ, ЗПТ, Проба или
+            Проба тормозов; жёлтый — то, что вписали вручную; оранжевый — временные ограничения. Ограничения скорости
+            90 не выделяются. Пробу тормозов без нужных слов можно отметить вручную: выделите текст и нажмите кружок
+            цвета. Пишите каждое ограничение и пробу с новой строки. Выделение сохраняется вместе с поездкой и
+            попадает в отчёт.
           </p>
         </div>
       )}

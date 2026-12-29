@@ -73,6 +73,7 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
   const [crewTchmTab, setCrewTchmTab] = useState("");
   const [crewTchmpName, setCrewTchmpName] = useState("");
   const [crewTchmpTab, setCrewTchmpTab] = useState("");
+  const [crewDepot, setCrewDepot] = useState("");
 
   const updateCrews = (next: Crew[]) => {
     setCrews(next);
@@ -85,12 +86,13 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
     const emptyPerson =
       (n: string, t: string) => n.trim() === "" && t.trim() === "";
     if (!name || (emptyPerson(crewTchmName, crewTchmTab) && emptyPerson(crewTchmpName, crewTchmpTab))) return;
-    updateCrews([createCrew(name, crewTchmName, crewTchmTab, crewTchmpName, crewTchmpTab), ...crews]);
+    updateCrews([createCrew(name, crewTchmName, crewTchmTab, crewTchmpName, crewTchmpTab, crewDepot), ...crews]);
     setCrewName("");
     setCrewTchmName("");
     setCrewTchmTab("");
     setCrewTchmpName("");
     setCrewTchmpTab("");
+    setCrewDepot("");
   };
 
   const removeCrew = (id: string) => {
@@ -216,7 +218,7 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
                   <span>
                     ТЧМ: {crewPersonText(c.tchmName, c.tchmTab) || "—"} · ТЧМП: {
                       crewPersonText(c.tchmpName, c.tchmpTab) || "—"
-                    }
+                    }{c.depot.trim() ? ` · Депо: ${c.depot.trim()}` : ""}
                   </span>
                 </div>
                 <button
@@ -280,6 +282,16 @@ export default function SettingsScreen({ appearance, onChange }: Props) {
               />
             </label>
           </div>
+          <label className="field">
+            <span className="field-label">Депо приписки бригады</span>
+            <input
+              value={crewDepot}
+              onChange={(e) => setCrewDepot(e.target.value)}
+              placeholder="Например, ТЧЭ-38 Рыбное"
+              maxLength={80}
+              aria-label="Депо приписки бригады"
+            />
+          </label>
           <button
             className="btn primary"
             type="submit"

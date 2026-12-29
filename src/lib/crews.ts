@@ -8,6 +8,7 @@ export type Crew = {
   tchmTab: string;
   tchmpName: string;
   tchmpTab: string;
+  depot: string; // депо приписки бригады
   createdAt: string;
 };
 
@@ -30,6 +31,7 @@ export function loadCrews(): Crew[] {
       tchmTab: str(c.tchmTab) || str(c.tchm),
       tchmpName: str(c.tchmpName),
       tchmpTab: str(c.tchmpTab) || str(c.tchmp),
+      depot: str(c.depot),
       createdAt: str(c.createdAt) || new Date().toISOString(),
     }));
 }
@@ -44,6 +46,7 @@ export function createCrew(
   tchmTab: string,
   tchmpName: string,
   tchmpTab: string,
+  depot: string = "",
 ): Crew {
   return {
     id: newId(),
@@ -52,6 +55,7 @@ export function createCrew(
     tchmTab: tchmTab.trim(),
     tchmpName: tchmpName.trim(),
     tchmpTab: tchmpTab.trim(),
+    depot: depot.trim(),
     createdAt: new Date().toISOString(),
   };
 }

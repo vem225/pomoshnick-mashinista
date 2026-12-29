@@ -119,6 +119,7 @@ export type TripWork = {
   stops: TripStop[]; // остановки в пути
   limitNotes: string; // ограничения скорости и пробы тормозов (одно поле)
   limitNotesMarks: HighlightMark[]; // ручные цветовые выделения в поле ограничений и проб
+  limitChecked: Record<string, string>; // проследованные ограничения: строка -> время
   remarks: string; // замечания и приказы по поездке (заметка)
   trainWeight: string; // вес поезда, т
   trainLength: string; // длина поезда, усл. ваг.
@@ -406,10 +407,62 @@ export function autoLimitMarks(value: string, permanentLines: string[]): Highlig
     if (!trimmed) continue;
     const start = lineStart + raw.indexOf(trimmed);
     const end = start + trimmed.length;
+
+    // Ограничения скорости 90 не выделяются никаким цветом.
+    const has90 = /(^|[^0-9])90([^0-9]|$)/.test(trimmed);
+
+    const isPermanent = permanent.has(trimmed.toLowerCase());
+    const isStationOrStretch =
+      /^Станция\b/i.test(trimmed) || /^.+?\s[—–-]\s.+?:/.test(trimmed);
+
+    if (isPermanent) {
+      if (has90) {
+        // Не красим 90, но остальные скорости/км/пикеты можно.
+      }
+      const localMarks: { s: number; e: number }[] = [];
+      const addMatch = (re: RegExp) => {
+        let m: RegExpExecArray | null;
+        re.lastIndex = 0;
+        while ((m = re.exec(trimmed)) !== null) {
+          if (m[0].includes("90")) {
+            // пропускаем участки, где есть скорость 90
+            if (/90/.test(m[0])) continue;
+          }
+          const ms = start + m.index;
+          const me = ms + m[0].length;
+          localMarks.push({ s: ms, e: me });
+        }
+      };
+      // Километры.
+      addMatch(/\d+(?:[,.]\d+)?\s*км/gi);
+      // Пикеты.
+      addMatch(/пк\s*\d+/gi);
+      // Скорости с «км/ч».
+      addMatch(/\d+(?:[,.]\d+)?\s*км\/ч/gi);
+      // Списки скоростей через слэш (80/40, 60/50/40), если все числа не меньше 15.
+      const slashRe = /\d+(?:[,.]\d+)?(?:\/\d+(?:[,.]\d+)?)+/g;
+      let sm: RegExpExecArray | null;
+      while ((sm = slashRe.exec(trimmed)) !== null) {
+        const parts = sm[0].split("/").map((x) => Number(x.replace(",", ".")));
+        if (parts.some((n) => !Number.isFinite(n) || n < 15)) continue;
+        if (sm[0].includes("90")) continue;
+        localMarks.push({ s: start + sm.index, e: start + sm.index + sm[0].length });
+      }
+      for (const lm of localMarks) {
+        out.push({ start: lm.s, end: lm.e, color: "pink" });
+      }
+      continue;
+    }
+
+    if (has90 && !isStationOrStretch) {
+      // Строка с ограничением скорости 90 не выделяется.
+      continue;
+    }
+
     const color: MarkColor = BRAKE_WORD_RE.test(trimmed)
       ? "green"
-      : permanent.has(trimmed.toLowerCase())
-        ? "pink"
+      : isStationOrStretch
+        ? "blue"
         : "yellow";
     out.push({ start, end, color });
   }
@@ -447,6 +500,20 @@ export function mergeMarks(base: HighlightMark[], top: HighlightMark[]): Highlig
 }
 
 /** Выделения цвета: только допустимые цвета и диапазоны внутри текста. */
+function normalizeLimitChecked(value: unknown, limitNotes: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!value || typeof value !== "object") return out;
+  const raw = value as Record<string, unknown>;
+  const lines = new Set(limitNotes.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof k !== "string" || !k.trim()) continue;
+    if (typeof v !== "string") continue;
+    if (!lines.has(k.trim())) continue;
+    out[k.trim()] = v.trim();
+  }
+  return out;
+}
+
 function marks(value: unknown, length: number): HighlightMark[] {
   if (!Array.isArray(value)) return [];
   const out: HighlightMark[] = [];
@@ -535,6 +602,7 @@ function normalizeWork(value: unknown): TripWork {
     stops,
     limitNotes,
     limitNotesMarks: marks(w.limitNotesMarks, limitNotes.length),
+    limitChecked: normalizeLimitChecked(w.limitChecked, limitNotes),
     remarks: text(w.remarks),
     trainWeight: text(w.trainWeight),
     trainLength: text(w.trainLength),
@@ -672,6 +740,7 @@ function buildEmptyTrip(id: string = newId()): Trip {
       stops: [],
       limitNotes: "",
       limitNotesMarks: [],
+      limitChecked: {},
       remarks: "",
       trainWeight: "",
       trainLength: "",
