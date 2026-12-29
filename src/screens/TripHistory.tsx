@@ -138,6 +138,7 @@ function TripReport({ trip }: { trip: Trip }) {
         <ReportRow label="Свисток" value={mark(a.whistle)} />
         <ReportRow label="Песочные бункера > 50%" value={mark(a.sandBunkers)} />
         <ReportRow label="Тормозные башмаки, шт." value={String(a.brakeShoes)} />
+        <ReportRow label="Количество тормозных башмаков соответствует журналу" value={mark(a.brakeShoesMatchJournal)} />
         <ReportRow label="Огнетушители, шт." value={String(a.extinguishers)} />
         <ReportRow label="Количество огнетушителей соответствует журналу" value={mark(a.extinguishersMatchJournal)} />
         <ReportRow label="Печи и сиденья" value={mark(a.stovesSeats)} />

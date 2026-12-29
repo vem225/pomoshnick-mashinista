@@ -902,6 +902,14 @@ function AcceptanceTab({ trip, commit }: TabProps) {
               label="Тормозные башмаки"
             />
           </div>
+          <div className="check-row">
+            <span className="check-label">Количество тормозных башмаков соответствует журналу</span>
+            <CheckToggle
+              value={a.brakeShoesMatchJournal}
+              onChange={(v) => setA({ brakeShoesMatchJournal: v }, "brakeShoesMatchJournal")}
+              label="Количество тормозных башмаков соответствует журналу"
+            />
+          </div>
           <div className="counter-row">
             <span className="check-label">Огнетушители, шт.</span>
             <Counter

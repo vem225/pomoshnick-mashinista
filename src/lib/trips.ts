@@ -65,6 +65,7 @@ export type TripAcceptance = {
   whistle: Check;
   sandBunkers: Check;
   brakeShoes: number;
+  brakeShoesMatchJournal: Check;
   extinguishers: number;
   extinguishersMatchJournal: Check;
   stovesSeats: Check;
@@ -640,6 +641,7 @@ function buildEmptyTrip(id: string = newId()): Trip {
       whistle: null,
       sandBunkers: null,
       brakeShoes: 0,
+      brakeShoesMatchJournal: null,
       extinguishers: 0,
       extinguishersMatchJournal: null,
       stovesSeats: null,
@@ -736,6 +738,7 @@ export function normalizeTrip(raw: unknown): Trip {
       whistle: check(rAcc.whistle),
       sandBunkers: check(rAcc.sandBunkers),
       brakeShoes: count(rAcc.brakeShoes),
+      brakeShoesMatchJournal: check(rAcc.brakeShoesMatchJournal),
       extinguishers: count(rAcc.extinguishers),
       extinguishersMatchJournal: check(rAcc.extinguishersMatchJournal),
       stovesSeats: check(rAcc.stovesSeats),
