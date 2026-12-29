@@ -1693,6 +1693,29 @@ textarea:focus-visible {
   letter-spacing: 0.04em;
 }
 
+.speed-import {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.speed-import-msg {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.7rem;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.speed-import-msg.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.speed-import-msg.err {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 /* Плашка «Где сейчас поезд» */
 
 .position-card {

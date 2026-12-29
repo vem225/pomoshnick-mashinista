@@ -56,6 +56,13 @@ import { stationFromDepot } from "../lib/depots";
 import { SHOULDERS, findShoulder, formatKm } from "../lib/routes";
 import { calcTrainPosition, formatKmPicket } from "../lib/position";
 import {
+  filterSpeedLines,
+  formatBrakeTest,
+  parseSpeedPdf,
+  selectRouteSections,
+  tripWaypoints,
+} from "../lib/speedImport";
+import {
   STOP_BRAKING_OPTIONS,
   STOP_NORM_SOURCE,
   formatStopMinutes,
@@ -1379,6 +1386,9 @@ function WorkTab({ trip, commit }: TabProps) {
   const [sub, setSub] = useState<WorkSub>("train");
   const earn = tripEarnings(trip, loadEarnings());
   const [limitsOpen, setLimitsOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const [groups, setGroups] = useState<LimitGroup[]>(() => loadLimitGroups());
   const [groupFormOpen, setGroupFormOpen] = useState(false);
   const [groupId, setGroupId] = useState<string | null>(null);
@@ -1603,6 +1613,84 @@ function WorkTab({ trip, commit }: TabProps) {
     setW({ stretchFrom: next!.from, stretchTo: next!.to, routeVia: "" }, "shoulder");
   };
 
+  /** Импорт PDF выписки: постоянные скорости — в выписки, пробы тормозов по маршруту — сразу в поле. */
+  const handleSpeedPdf = async (file: File) => {
+    setImporting(true);
+    setImportMsg(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const doc = await parseSpeedPdf(buffer);
+      const now = new Date().toISOString();
+      const prepared = doc.sections
+        .map((s) => ({
+          title: s.title,
+          text: filterSpeedLines(s.lines, w.emptyWagons).join("\n").slice(0, LIMIT_GROUP_TEXT_MAX),
+          brakeTests: s.brakeTests,
+          stations: s.stations,
+          stationPos: s.stationPos,
+        }))
+        .filter((s) => s.text.trim() !== "");
+
+      let created = 0;
+      let updated = 0;
+      const next = [...groups];
+      for (const sec of prepared) {
+        const key = sec.title.trim().toLowerCase();
+        const idx = next.findIndex((g) => g.name.trim().toLowerCase() === key);
+        if (idx >= 0) {
+          next[idx] = { ...next[idx], text: sec.text, updatedAt: now };
+          updated += 1;
+        } else {
+          next.unshift({ ...createLimitGroup(sec.title, sec.text), updatedAt: now });
+          created += 1;
+        }
+      }
+      setGroups(next);
+      saveLimitGroups(next);
+
+      const shoulder = findShoulder(w.stretchFrom, w.stretchTo);
+      const variant = shoulder?.variants.find((v) => v.id === w.routeVia) ?? null;
+      const waypoints = tripWaypoints({
+        stretchFrom: w.stretchFrom,
+        stretchTo: w.stretchTo,
+        routeStations: variant?.stations ?? [],
+        stops: w.stops.map((s) => s.name),
+        departure: departureStation(),
+        arrival: tripArrivalStation(trip),
+      });
+      const routeSections = selectRouteSections(prepared, waypoints);
+      const testLines: string[] = [];
+      for (const sec of routeSections) {
+        for (const test of sec.brakeTests) {
+          const line = formatBrakeTest(test);
+          if (!testLines.includes(line)) testLines.push(line);
+        }
+      }
+      if (testLines.length > 0) {
+        commit(
+          (t) => ({
+            ...t,
+            work: { ...t.work, limitNotes: appendLines(t.work.limitNotes, testLines.join("\n")) },
+          }),
+          `work.speedImport.${testLines.length}`,
+        );
+      }
+
+      const parts = [`Выписок из PDF: ${prepared.length} (новых ${created}, обновлено ${updated}).`];
+      if (testLines.length > 0) {
+        parts.push(`Проб тормозов по маршруту: ${testLines.length}.`);
+      } else {
+        parts.push("Разделы по маршруту поездки не найдены — пробы тормозов не добавлены.");
+      }
+      parts.push("Отметьте нужные выписки — их строки перенесутся в поле ниже.");
+      setImportMsg({ ok: true, text: parts.join(" ") });
+    } catch (e) {
+      setImportMsg({ ok: false, text: e instanceof Error ? e.message : "Не удалось прочитать PDF." });
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div className="stack">
       <TrainPositionCard trip={trip} work={w} setW={setW} />
@@ -1705,6 +1793,18 @@ function WorkTab({ trip, commit }: TabProps) {
               />
             </label>
           </div>
+          <label className="check-line">
+            <input
+              type="checkbox"
+              checked={w.emptyWagons}
+              onChange={(e) => setW({ emptyWagons: e.target.checked }, "emptyWagons")}
+            />
+            <span>Есть порожние вагоны</span>
+          </label>
+          <p className="hint">
+            Если отмечено, при импорте скоростей берутся скорости для порожних вагонов («пор. ваг.»). Если не
+            отмечено — эти скорости пропускаются.
+          </p>
           <label className="check-line">
             <input
               type="checkbox"
@@ -1957,8 +2057,45 @@ function WorkTab({ trip, commit }: TabProps) {
             <div className="perm-panel">
               <p className="hint">
                 Сохранённые выписки скоростей. Отметьте нужные — их строки перенесутся в поле ниже и станут
-                розовыми. Временные ограничения и пробы тормозов впишите там же вручную.
+                розовыми. Временные ограничения впишите там же вручную.
               </p>
+
+              <div className="speed-import">
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  hidden
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void handleSpeedPdf(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn secondary btn-add"
+                  disabled={importing}
+                  onClick={() => importInputRef.current?.click()}
+                >
+                  {importing ? "Читаю PDF…" : "Импорт из PDF выписки скоростей"}
+                </button>
+                {importMsg && (
+                  <p
+                    className={`speed-import-msg ${importMsg.ok ? "ok" : "err"}`}
+                    role={importMsg.ok ? "status" : "alert"}
+                  >
+                    {importMsg.text}
+                  </p>
+                )}
+                <p className="hint">
+                  Для каждого маршрута из PDF создаётся выписка. Пробы тормозов по маршруту поездки сразу пишутся в
+                  поле ниже.{" "}
+                  {w.emptyWagons
+                    ? "Галка «Есть порожние вагоны» стоит: берутся скорости для порожних вагонов, строки «гружёным» пропускаются."
+                    : "Галка «Есть порожние вагоны» снята: строки «пор.ваг.» пропускаются."}
+                </p>
+              </div>
 
               {allGroups.length === 0 ? (
                 <p className="hint">Групп пока нет. Создайте первую кнопкой «Добавить группу».</p>

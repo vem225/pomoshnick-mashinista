@@ -197,6 +197,7 @@ function TripReport({ trip }: { trip: Trip }) {
         {trip.work.trainLength.trim() !== "" && (
           <ReportRow label="Длина поезда, усл. ваг." value={trip.work.trainLength} />
         )}
+        {trip.work.emptyWagons && <ReportRow label="Есть порожние вагоны" value="Да" />}
         {trip.work.extendedSection && <ReportRow label="Удлинённый участок обслуживания" value="Да" />}
         <ReportRow
           label="Перегон"
