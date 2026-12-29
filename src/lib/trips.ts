@@ -1,6 +1,12 @@
 import { loadData, newId, saveData } from "./storage";
 import { loadDriverProfile, type DriverProfile } from "./settings";
 import { stationFromDepot } from "./depots";
+import {
+  normalizeBraking,
+  type StopBraking,
+  type StopTrackProfile,
+  type StopTrainKind,
+} from "./stopNorms";
 
 export type Check = "ok" | "bad" | null;
 
@@ -89,6 +95,7 @@ export type TripStop = {
   arrival: string; // время прибытия, HH:MM
   departure: string; // время отправления, HH:MM
   dwell: number; // минут простоял
+  braking: StopBraking; // вид торможения при остановке (для нормы стоянки)
   finalArrival: boolean; // окончательное прибытие (только у последней остановки)
 };
 
@@ -114,6 +121,9 @@ export type TripWork = {
   trainWeight: string; // вес поезда, т
   trainLength: string; // длина поезда, усл. ваг.
   extendedSection: boolean; // удлинённый участок обслуживания
+  trainKind: StopTrainKind; // тип поезда для нормы стоянки: грузовой или пассажирский
+  trackProfile: StopTrackProfile; // профиль пути для нормы стоянки: равнинный или горный
+  coldWeather: boolean; // мороз: время выдержки после торможения ×1,5
 };
 
 /** Следование пассажиром после смены. */
@@ -488,6 +498,7 @@ function normalizeWork(value: unknown): TripWork {
       arrival: text(s.arrival),
       departure: text(s.departure),
       dwell: count(s.dwell),
+      braking: normalizeBraking(s.braking),
       finalArrival: s.finalArrival === true,
     };
   });
@@ -523,6 +534,9 @@ function normalizeWork(value: unknown): TripWork {
     trainWeight: text(w.trainWeight),
     trainLength: text(w.trainLength),
     extendedSection: w.extendedSection === true,
+    trainKind: w.trainKind === "passenger" ? "passenger" : "freight",
+    trackProfile: w.trackProfile === "mountain" ? "mountain" : "plain",
+    coldWeather: w.coldWeather === true,
   };
 }
 
@@ -653,6 +667,9 @@ function buildEmptyTrip(id: string = newId()): Trip {
       trainWeight: "",
       trainLength: "",
       extendedSection: false,
+      trainKind: "freight",
+      trackProfile: "plain",
+      coldWeather: false,
     },
     sandSurrender: emptySand(),
     surrender: emptySurrender(),

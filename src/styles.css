@@ -1693,6 +1693,61 @@ textarea:focus-visible {
   letter-spacing: 0.04em;
 }
 
+.stop-settings {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  background: var(--surface-2);
+}
+
+.stop-norm {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.75rem;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.stop-norm strong {
+  font-size: 0.95rem;
+}
+
+.stop-norm-title {
+  font-weight: 600;
+}
+
+.stop-norm.ok {
+  border-left-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.stop-norm.warn {
+  border-left-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.stop-norm-status {
+  font-weight: 600;
+}
+
+.stop-norm.warn .stop-norm-status {
+  color: var(--danger);
+}
+
+.stop-norm.ok .stop-norm-status {
+  color: var(--ok);
+}
+
+.stop-norm-source {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
 .btn.btn-add {
   display: inline-flex;
   align-items: center;

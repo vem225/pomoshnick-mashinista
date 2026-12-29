@@ -22,6 +22,7 @@ import {
 } from "../lib/trips";
 import { removeTripHistory } from "../lib/tripHistory";
 import { findShoulder } from "../lib/routes";
+import { brakingLabel, formatStopMinutes, minStopMinutes } from "../lib/stopNorms";
 import { loadDriverProfile } from "../lib/settings";
 import { sectionName } from "./SandTab";
 
@@ -223,7 +224,19 @@ function TripReport({ trip }: { trip: Trip }) {
               label={`Остановка ${i + 1}: ${stop.name || "—"}`}
               value={`приб. ${stop.arrival || "—"}, отпр. ${stop.departure || "—"}, простой ${stop.dwell} мин${
                 stop.finalArrival ? ", окончательное прибытие" : ""
-              }`}
+              }${(() => {
+                if (!stop.braking) return "";
+                const norm = minStopMinutes({
+                  braking: stop.braking,
+                  kind: trip.work.trainKind,
+                  profile: trip.work.trackProfile,
+                  trainLength: trip.work.trainLength,
+                  cold: trip.work.coldWeather,
+                });
+                return `, ${brakingLabel(stop.braking).toLowerCase()}${
+                  norm ? `, минимум ${formatStopMinutes(norm.minutes)}` : ""
+                }`;
+              })()}`}
             />
           ),
         )}

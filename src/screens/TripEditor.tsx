@@ -54,6 +54,16 @@ import { newId } from "../lib/storage";
 import { DRIVER_ROLES, loadDriverProfile } from "../lib/settings";
 import { stationFromDepot } from "../lib/depots";
 import { SHOULDERS, findShoulder, formatKm } from "../lib/routes";
+import {
+  STOP_BRAKING_OPTIONS,
+  STOP_NORM_SOURCE,
+  formatStopMinutes,
+  minStopMinutes,
+  type StopBraking,
+  type StopNorm,
+  type StopTrackProfile,
+  type StopTrainKind,
+} from "../lib/stopNorms";
 import { SandTab } from "./SandTab";
 
 type Commit = (updater: (trip: Trip) => Trip, key: string) => void;
@@ -1254,6 +1264,44 @@ function StretchSection({
   );
 }
 
+function StopNormHint({ norm, stop }: { norm: StopNorm; stop: TripStop }) {
+  const actual = dwellMinutes(stop.arrival, stop.departure);
+  const final = stop.finalArrival;
+  let status: string;
+  let tone: "ok" | "warn" | "info" = "info";
+  if (final) {
+    status = "Окончательное прибытие: стоянку перед отправлением не проверяем.";
+  } else if (actual !== null) {
+    if (actual >= norm.minutes) {
+      status = `Простой ${formatStopMinutes(actual)} — минимум выдержан.`;
+      tone = "ok";
+    } else {
+      status = `Простой ${formatStopMinutes(actual)} — не хватает ${formatStopMinutes(norm.minutes - actual)}.`;
+      tone = "warn";
+    }
+  } else if (stop.dwell > 0) {
+    if (stop.dwell >= norm.minutes) {
+      status = `Простой ${formatStopMinutes(stop.dwell)} — минимум выдержан.`;
+      tone = "ok";
+    } else {
+      status = `Простой ${formatStopMinutes(stop.dwell)} — не хватает ${formatStopMinutes(norm.minutes - stop.dwell)}. Время прибытия и отправления не указано — считаю по полю «Сколько минут простоял».`;
+      tone = "warn";
+    }
+  } else {
+    status = "Укажите время прибытия и отправления — проверю, хватает ли стоянки.";
+  }
+  return (
+    <div className={`stop-norm ${tone}`} role="status">
+      <strong>Минимум стоянки: {formatStopMinutes(norm.minutes)}</strong>
+      <span className="stop-norm-title">{norm.title}</span>
+      <span>{norm.reason}</span>
+      {norm.note && <span>{norm.note}</span>}
+      <span className="stop-norm-status">{status}</span>
+      <span className="stop-norm-source">Норма: {STOP_NORM_SOURCE}</span>
+    </div>
+  );
+}
+
 function WorkTab({ trip, commit }: TabProps) {
   const w = trip.work;
   const [sub, setSub] = useState<WorkSub>("train");
@@ -1287,6 +1335,7 @@ function WorkTab({ trip, commit }: TabProps) {
                   arrival: "",
                   departure: "",
                   dwell: 0,
+                  braking: "" as StopBraking,
                   finalArrival: false,
                 },
               ]
@@ -1299,7 +1348,7 @@ function WorkTab({ trip, commit }: TabProps) {
             ...t.work,
             stops: [
               ...base,
-              { id, name: "", arrival: "", departure: "", dwell: 0, finalArrival: false },
+              { id, name: "", arrival: "", departure: "", dwell: 0, braking: "" as StopBraking, finalArrival: false },
             ],
           },
         };
@@ -1318,7 +1367,7 @@ function WorkTab({ trip, commit }: TabProps) {
           work: {
             ...t.work,
             stops: [
-              { id: newId(), name, arrival: "", departure: value, dwell: 0, finalArrival: false },
+              { id: newId(), name, arrival: "", departure: value, dwell: 0, braking: "", finalArrival: false },
             ],
           },
         };
@@ -1614,6 +1663,46 @@ function WorkTab({ trip, commit }: TabProps) {
       {sub === "stops" && (
         <div className="card form">
           <h3>Остановки</h3>
+          <div className="stop-settings">
+            <div className="grid-2">
+              <label className="field">
+                <span className="field-label">Тип поезда</span>
+                <select
+                  value={w.trainKind}
+                  onChange={(e) => setW({ trainKind: e.target.value as StopTrainKind }, "trainKind")}
+                  aria-label="Тип поезда для нормы стоянки"
+                >
+                  <option value="freight">Грузовой</option>
+                  <option value="passenger">Пассажирский</option>
+                </select>
+              </label>
+              {w.trainKind === "freight" && (
+                <label className="field">
+                  <span className="field-label">Профиль пути</span>
+                  <select
+                    value={w.trackProfile}
+                    onChange={(e) => setW({ trackProfile: e.target.value as StopTrackProfile }, "trackProfile")}
+                    aria-label="Профиль пути для нормы стоянки"
+                  >
+                    <option value="plain">Равнинный</option>
+                    <option value="mountain">Горный</option>
+                  </select>
+                </label>
+              )}
+            </div>
+            <label className="check-line">
+              <input
+                type="checkbox"
+                checked={w.coldWeather}
+                onChange={(e) => setW({ coldWeather: e.target.checked }, "coldWeather")}
+              />
+              <span>Мороз (ниже 0 °C): время стоянки ×1,5</span>
+            </label>
+            <p className="hint">
+              Нормы стоянки берутся из справочника. Длина поезда — из раздела «Поезд», вес и длина влияют на норму
+              для экстренного торможения.
+            </p>
+          </div>
           {w.stops.length === 0 ? (
             <div className="stop-card">
               <div className="stop-head">
@@ -1708,6 +1797,30 @@ function WorkTab({ trip, commit }: TabProps) {
                         </label>
                       </div>
                       <label className="field">
+                        <span className="field-label">Вид торможения при остановке</span>
+                        <select
+                          value={stop.braking}
+                          onChange={(e) => setStop(stop.id, { braking: e.target.value as StopBraking }, "braking")}
+                          aria-label={`Остановка ${i + 1}: вид торможения`}
+                        >
+                          {STOP_BRAKING_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {(() => {
+                        const norm = minStopMinutes({
+                          braking: stop.braking,
+                          kind: w.trainKind,
+                          profile: w.trackProfile,
+                          trainLength: w.trainLength,
+                          cold: w.coldWeather,
+                        });
+                        return norm ? <StopNormHint norm={norm} stop={stop} /> : null;
+                      })()}
+                      <label className="field">
                         <span className="field-label">Сколько минут простоял</span>
                         <input
                           value={String(stop.dwell)}
@@ -1741,8 +1854,9 @@ function WorkTab({ trip, commit }: TabProps) {
           </button>
           <p className="hint">
             Первая остановка — станция отправления из «Начала», у неё только время отправления. Минуты простоя
-            считаются сами по времени прибытия и отправления, их можно поправить вручную. Галочка «Окончательное
-            прибытие» стоит у последней остановки.
+            считаются сами по времени прибытия и отправления, их можно поправить вручную. Выберите вид торможения —
+            приложение подскажет, сколько минимум стоять и почему. Галочка «Окончательное прибытие» стоит у последней
+            остановки.
           </p>
         </div>
       )}
