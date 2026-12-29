@@ -56,10 +56,9 @@ import { stationFromDepot } from "../lib/depots";
 import { SHOULDERS, findShoulder, formatKm } from "../lib/routes";
 import { calcTrainPosition, formatKmPicket } from "../lib/position";
 import {
-  filterSpeedLines,
-  formatBrakeTest,
+  clipsToLines,
   parseSpeedPdf,
-  selectRouteSections,
+  selectRouteClips,
   tripWaypoints,
 } from "../lib/speedImport";
 import {
@@ -1594,6 +1593,32 @@ function WorkTab({ trip, commit }: TabProps) {
     if (groupId === group.id) resetGroupForm();
   };
 
+  const removeAllGroups = () => {
+    if (groups.length === 0) return;
+    if (
+      !window.confirm(
+        "Удалить все группы постоянных выписок скоростей? Строки включённых групп в этой поездке тоже уберутся из поля ограничений.",
+      )
+    ) {
+      return;
+    }
+    setGroups([]);
+    saveLimitGroups([]);
+    resetGroupForm();
+    commit((t) => {
+      if (t.work.permanentLimits.length === 0) return t;
+      const removed = t.work.permanentLimits.flatMap((g) => textLines(g.text));
+      return {
+        ...t,
+        work: {
+          ...t.work,
+          permanentLimits: [],
+          limitNotes: removeLines(t.work.limitNotes, removed.join("\n"), []),
+        },
+      };
+    }, "work.permanentLimits.clear");
+  };
+
   const allGroups = [
     ...groups.map((g) => ({ id: g.id, name: g.name, text: g.text, missing: false })),
     ...w.permanentLimits
@@ -1613,41 +1638,13 @@ function WorkTab({ trip, commit }: TabProps) {
     setW({ stretchFrom: next!.from, stretchTo: next!.to, routeVia: "" }, "shoulder");
   };
 
-  /** Импорт PDF выписки: постоянные скорости — в выписки, пробы тормозов по маршруту — сразу в поле. */
+  /** Импорт PDF: читает весь файл, берёт выбранный перегон и сразу переносит его выписку в поездку. */
   const handleSpeedPdf = async (file: File) => {
     setImporting(true);
     setImportMsg(null);
     try {
       const buffer = await file.arrayBuffer();
       const doc = await parseSpeedPdf(buffer);
-      const now = new Date().toISOString();
-      const prepared = doc.sections
-        .map((s) => ({
-          title: s.title,
-          text: filterSpeedLines(s.lines, w.emptyWagons).join("\n").slice(0, LIMIT_GROUP_TEXT_MAX),
-          brakeTests: s.brakeTests,
-          stations: s.stations,
-          stationPos: s.stationPos,
-        }))
-        .filter((s) => s.text.trim() !== "");
-
-      let created = 0;
-      let updated = 0;
-      const next = [...groups];
-      for (const sec of prepared) {
-        const key = sec.title.trim().toLowerCase();
-        const idx = next.findIndex((g) => g.name.trim().toLowerCase() === key);
-        if (idx >= 0) {
-          next[idx] = { ...next[idx], text: sec.text, updatedAt: now };
-          updated += 1;
-        } else {
-          next.unshift({ ...createLimitGroup(sec.title, sec.text), updatedAt: now });
-          created += 1;
-        }
-      }
-      setGroups(next);
-      saveLimitGroups(next);
-
       const shoulder = findShoulder(w.stretchFrom, w.stretchTo);
       const variant = shoulder?.variants.find((v) => v.id === w.routeVia) ?? null;
       const waypoints = tripWaypoints({
@@ -1658,32 +1655,81 @@ function WorkTab({ trip, commit }: TabProps) {
         departure: departureStation(),
         arrival: tripArrivalStation(trip),
       });
-      const routeSections = selectRouteSections(prepared, waypoints);
-      const testLines: string[] = [];
-      for (const sec of routeSections) {
-        for (const test of sec.brakeTests) {
-          const line = formatBrakeTest(test);
-          if (!testLines.includes(line)) testLines.push(line);
-        }
-      }
-      if (testLines.length > 0) {
-        commit(
-          (t) => ({
-            ...t,
-            work: { ...t.work, limitNotes: appendLines(t.work.limitNotes, testLines.join("\n")) },
-          }),
-          `work.speedImport.${testLines.length}`,
-        );
+      const clips = selectRouteClips(doc.sections, waypoints);
+      const comboFrom = w.stretchFrom.trim() || startDeparture;
+      const comboTo = w.stretchTo.trim() || tripArrivalStation(trip).trim();
+      if (clips.length === 0 || !comboFrom || !comboTo) {
+        setImportMsg({
+          ok: false,
+          text: "Выберите перегон и путь в разделе «Поезд» — по ним собирается выписка из PDF.",
+        });
+        return;
       }
 
-      const parts = [`Выписок из PDF: ${prepared.length} (новых ${created}, обновлено ${updated}).`];
-      if (testLines.length > 0) {
-        parts.push(`Проб тормозов по маршруту: ${testLines.length}.`);
-      } else {
-        parts.push("Разделы по маршруту поездки не найдены — пробы тормозов не добавлены.");
+      const route = clipsToLines(clips, w.emptyWagons);
+      // Из проб тормозов берём только первую по ходу от станции отправления.
+      const firstBrake = route.brakeLines.slice(0, 1);
+      const nonBrake = route.lines.slice(0, route.lines.length - route.brakeLines.length);
+      const lines = [...nonBrake, ...firstBrake];
+      if (lines.length === 0) {
+        setImportMsg({ ok: false, text: "По выбранному перегону в PDF нет данных." });
+        return;
       }
-      parts.push("Отметьте нужные выписки — их строки перенесутся в поле ниже.");
-      setImportMsg({ ok: true, text: parts.join(" ") });
+
+      const name = `${comboFrom} — ${comboTo}`;
+      const body = lines.join("\n").slice(0, LIMIT_GROUP_TEXT_MAX);
+      const now = new Date().toISOString();
+      const key = name.trim().toLowerCase();
+      const next = [...groups];
+      const idx = next.findIndex((g) => g.name.trim().toLowerCase() === key);
+      let saved: LimitGroup;
+      if (idx >= 0) {
+        saved = { ...next[idx], text: body, updatedAt: now };
+        next[idx] = saved;
+      } else {
+        saved = { ...createLimitGroup(name, body), updatedAt: now };
+        next.unshift(saved);
+      }
+      setGroups(next);
+      saveLimitGroups(next);
+
+      commit(
+        (t) => {
+          const prev = t.work.permanentLimits.find((g) => g.id === saved.id);
+          const remaining = t.work.permanentLimits.filter((g) => g.id !== saved.id);
+          const keep = remaining.flatMap((g) => textLines(g.text));
+          let notes = t.work.limitNotes;
+          if (prev) notes = removeLines(notes, prev.text, keep);
+          // Старый формат импорта: убрать прежние строки «N км — ПТ» по этим километрам.
+          const kms = new Set(route.brakeKms);
+          notes = notes
+            .split(/\r?\n/)
+            .filter((line) => {
+              const m = /^(\d+(?:[,.]\d+)?)\s*км\s*[—–-]\s*ПТ(?:\s|$)/i.exec(line.trim());
+              return !(m && kms.has(m[1]));
+            })
+            .join("\n");
+          notes = appendLines(notes, body);
+          return {
+            ...t,
+            work: {
+              ...t.work,
+              permanentLimits: [
+                ...remaining,
+                { id: saved.id, name: saved.name, text: saved.text },
+              ],
+              limitNotes: notes,
+            },
+          };
+        },
+        `work.speedImport.${saved.id}`,
+      );
+
+      const brakeText = firstBrake.length > 0 ? firstBrake[0] : "нет";
+      setImportMsg({
+        ok: true,
+        text: `Выписка «${name}» ${idx >= 0 ? "обновлена" : "добавлена"} и перенесена в поле ниже. Проба тормозов: ${brakeText}.`,
+      });
     } catch (e) {
       setImportMsg({ ok: false, text: e instanceof Error ? e.message : "Не удалось прочитать PDF." });
     } finally {
@@ -2089,13 +2135,21 @@ function WorkTab({ trip, commit }: TabProps) {
                   </p>
                 )}
                 <p className="hint">
-                  Для каждого маршрута из PDF создаётся выписка. Пробы тормозов по маршруту поездки сразу пишутся в
-                  поле ниже.{" "}
+                  PDF читается целиком, но в список попадает только выписка по выбранному перегону и пути из
+                  раздела «Поезд» — она сразу переносится в поле ниже. Из проб тормозов берётся первая по ходу от
+                  станции отправления.{" "}
                   {w.emptyWagons
                     ? "Галка «Есть порожние вагоны» стоит: берутся скорости для порожних вагонов, строки «гружёным» пропускаются."
                     : "Галка «Есть порожние вагоны» снята: строки «пор.ваг.» пропускаются."}
                 </p>
               </div>
+
+              {groups.length > 0 && (
+                <button type="button" className="btn secondary btn-add" onClick={removeAllGroups}>
+                  <TrashIcon size={18} />
+                  <span>Удалить все группы</span>
+                </button>
+              )}
 
               {allGroups.length === 0 ? (
                 <p className="hint">Групп пока нет. Создайте первую кнопкой «Добавить группу».</p>

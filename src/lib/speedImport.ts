@@ -1,7 +1,9 @@
 /**
  * Импорт «Выписки допускаемых скоростей движения» из PDF.
- * Документ: маршруты («Рыбное-Перово» и т. п.), внутри — станции, ограничения скорости,
- * разрешённые скорости и строки проб тормозов вида «145,5 пт 60 км/ч – 859 м».
+ * Документ состоит из разделов-маршрутов («Рыбное — Перово» и т. п.).
+ * Внутри раздела — перегоны (путь, скорость, ограничения) и станции
+ * (ограничения станции, маркеры «Н – 20 км/ч», скорости вида «80/40»).
+ * Пробы тормозов берутся из строк вида «145,5 пт 60 км/ч – 859 м».
  */
 
 import * as pdfjs from "pdfjs-dist";
@@ -9,70 +11,193 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-export type BrakeTest = { km: string; speed: number; meters: number; pos: number };
+export type BrakeTest = { km: string; ord: number };
+
+export type SpeedLeg = {
+  type: "leg";
+  title: string;
+  track: string;
+  speed: string;
+  notes: string[];
+  ord: number;
+};
+
+export type SpeedStation = {
+  type: "station";
+  name: string;
+  km: string;
+  speed: string;
+  markers: string[];
+  notes: string[];
+  ord: number;
+};
+
+export type SpeedEntry = SpeedLeg | SpeedStation;
 
 export type SpeedSection = {
   title: string;
-  lines: string[]; // постоянные скорости и станционные ограничения
-  brakeTests: BrakeTest[]; // пробы тормозов
-  stations: string[]; // станции раздела по порядку
-  stationPos: number[]; // положение станции в документе (для обрезки проб по маршруту)
+  entries: SpeedEntry[];
+  brakes: BrakeTest[];
 };
 
 export type SpeedDoc = { sections: SpeedSection[]; pages: number };
 
+export type RouteClip = { section: SpeedSection; from: number; to: number };
+
 type Cell = { x: number; s: string };
-type Row = { y: number; cells: Cell[] };
+type Page = { page: number; rows: { y: number; cells: Cell[] }[] };
+
+type RawRow = {
+  page: number;
+  y: number;
+  coord: number;
+  left: string[];
+  mid: string[];
+  col3: string[];
+  right: string[];
+};
+
+type RawSection = { title: string; page: number; raw: RawRow[] };
+
+type AnchorStation = {
+  kind: "station";
+  name: string;
+  km: string;
+  speed: string;
+  notes: string[];
+  markers: string[];
+  ord: number;
+  coord: number;
+};
+
+type AnchorLeg = {
+  kind: "leg";
+  title: string;
+  track: string;
+  speed: string;
+  notes: string[];
+  ord: number;
+  coord: number;
+};
+
+type Anchor = AnchorStation | AnchorLeg;
 
 const HEADER_RE =
   /Электронная подпись|№МСК|Выписка допускаемых|Типовая выписка|эксплуатационного локомотивного/i;
-
 const EMPTY_RE = /пор\.?\s*ваг|порожн|пор\.?\s*цист/i;
 const LOADED_RE = /груж[её]н/i;
+const PT_RE = /(?:^|[^А-Яа-яЁёA-Za-z])пт(?=$|[^А-Яа-яЁёA-Za-z])/i;
+const MARKER_RE = /^[А-ЯЁA-Z][\wА-Яа-яЁё0-9№.]*\s*[–—-]\s*\d+\s*км\/ч/i;
 
 function compact(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-/** Похоже ли на название маршрута (заголовок раздела). */
+/** Аккуратные пробелы в единицах: «25км/ч» → «25 км/ч», «159км» → «159 км». */
+function cleanText(text: string): string {
+  let s = compact(text);
+  s = s.replace(/(\d)\s*км\/ч/gi, "$1 км/ч");
+  s = s.replace(/(\d)\s*км(?![а-яё])/gi, "$1 км");
+  s = s.replace(/(\d)\s*км\s*пк\s*(\d+)/gi, "$1 км пк$2");
+  s = s.replace(/груженым/gi, "гружёным");
+  return s.trim();
+}
+
+/** Похоже ли на название раздела-маршрута. */
 function isRouteTitle(text: string): boolean {
   const t = compact(text);
   if (t.length < 5 || t.length > 80) return false;
-  if (/км\/ч|\bпт\b|\bпуть\b|пути|соед|стр\.|ветв|парк|№|\(|\)|^[-–\d]|;|\.$|отпр|приб|с\/д/i.test(t)) {
+  if (
+    /км\/ч|(^|[^А-Яа-яЁёA-Za-z])пт(?:$|[^А-Яа-яЁёA-Za-z])|путь|пути|соед|стр\.|ветв|парк|№|\(|\)|^[-–\d]|;|\.$|отпр|приб|с\/д/i.test(
+      t,
+    )
+  ) {
     return false;
   }
   return /[А-Яа-яЁё]/.test(t) && /[-–—]/.test(t);
 }
 
-/** Аккуратные пробелы в единицах: «25км/ч» → «25 км/ч», «184км» → «184 км». */
-function cleanLine(text: string): string {
-  let t = compact(text);
-  t = t.replace(/(\d)\s*км\/ч/gi, "$1 км/ч");
-  t = t.replace(/(\d)\s*км(?![а-яё])/gi, "$1 км");
-  return t.trim();
-}
-
-/** Станция по названию в средней колонке (не примечание и не маршрут). */
-function isStationName(text: string): boolean {
+/** Название перегона: два названия через тире. */
+function isLegText(text: string): boolean {
   const t = compact(text);
-  if (!t || t.length > 40) return false;
-  if (/км\/ч|\bпт\b|соед|стр\.|путь|пути|ветв|парк|^[-–—]|с\/д|отпр|приб|^[А-ЯЁ]{1,3}\d*\s*[-–]/i.test(t)) {
+  if (t.length < 4 || t.length > 75) return false;
+  if (
+    /км\/ч|(?:^|[^А-Яа-яЁёA-Za-z])пт(?:$|[^А-Яа-яЁёA-Za-z])|стр\.|с\/д|отпр|приб|парк|соед|ветв|путь|\bпути\b|№|;|^[-–—]|\(|\)/i.test(
+      t,
+    )
+  ) {
     return false;
   }
-  if (!/^[А-ЯЁ]/.test(t)) return false;
-  // «Фруктовая - Подлипки» — маршрут, а не станция.
-  if (/^[А-ЯЁ][а-яё]+(?:\s+[А-ЯЁа-яё]+)*\s*[-–—]\s*[А-ЯЁ]/.test(t)) return false;
+  if (!/^[А-ЯЁ0-9]/.test(t)) return false;
+  const m = /^(.+?)\s*[-–—]\s*(.+)$/.exec(t);
+  if (!m) return false;
+  const a = m[1].trim();
+  const b = m[2].trim();
+  if (!/[А-Яа-яЁё]{2}/.test(a) || !/[А-Яа-яЁё]{2}/.test(b)) return false;
   return true;
 }
 
-/** Привести строки PDF к виду: каждая логическая строка — ячейки по колонкам. */
-export async function readPdfRows(data: ArrayBuffer): Promise<{ rows: Row[]; pages: number }> {
+/** Название станции в средней колонке (не примечание и не перегон). */
+function isStationName(text: string): boolean {
+  const t = compact(text);
+  if (!t || t.length > 40) return false;
+  if (
+    /км\/ч|(?:^|[^А-Яа-яЁёA-Za-z])пт(?:$|[^А-Яа-яЁёA-Za-z])|соед|стр\.|ветв|^[-–—]|с\/д|отпр|приб|^[А-ЯЁ]{1,3}\d*\s*[-–]/i.test(
+      t,
+    )
+  ) {
+    return false;
+  }
+  if (/(^|\s)(путь|пути)(\s|$|\d)/i.test(t) && !/^Бекасово\s+парк/.test(t)) return false;
+  if (/\bпарк\b/i.test(t) && !/^[А-ЯЁ][а-яё]+\s+парк/i.test(t)) return false;
+  if (!/^[А-ЯЁ0-9]/.test(t)) return false;
+  // «Фруктовая - Подлипки» — перегон, а не станция.
+  if (/^[А-ЯЁ][а-яё]+(?:\s+[А-ЯЁа-яё]+)*\s*[-–—]\s*[А-ЯЁ]/.test(t)) return false;
+  if (/^\d+\/\d+/.test(t)) return false;
+  return true;
+}
+
+/** Сделать название перегона аккуратным: «Рыбное-Дивово» → «Рыбное — Дивово». */
+function normLegTitle(text: string): string {
+  let s = cleanText(text);
+  // Тире с пробелами — разделитель.
+  s = s.replace(/\s*[-–—]\s+/g, " — ").replace(/\s+[-–—]\s*/g, " — ");
+  // «Бекасово-М-Кресты»: «Бекасово-М» — станция, тире после неё — разделитель.
+  s = s.replace(/([А-Яа-яЁё])-([А-ЯЁ])-([А-ЯЁ][а-яё])/g, "$1-$2 — $3");
+  // Буква-буква без пробелов: «Рыбное-Дивово», но не «Перово-4» и не «Люберцы-1».
+  s = s.replace(/([А-Яа-яЁё])[-–—](?=[А-ЯЁ][А-Яа-яЁё/]+)/g, "$1 — ");
+  // «Кубинка-1-Акулово».
+  s = s.replace(/(\d)[-–—](?=[А-ЯЁ][а-яё])/g, "$1 — ");
+  s = s.replace(/\s+(\d+)$/, "");
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/** Границы правой колонки ограничений зависят от разметки страницы. */
+function rightStartForPage(pg: Page): number {
+  const xs: number[] = [];
+  for (const r of pg.rows) {
+    for (const c of r.cells) {
+      const s = c.s.trim();
+      if (
+        c.x >= 220 &&
+        /км\/ч|с\/д|стр\.|парк|отпр\.|приб\.|соед|пор\.ваг|груж|км\s*пк|пк\s*\d|\d\s*км|Съезд/i.test(s) &&
+        !/^[\d/]+$/.test(s)
+      ) {
+        xs.push(c.x);
+      }
+    }
+  }
+  return xs.length > 0 ? Math.min(...xs) : 324;
+}
+
+/** Прочитать строки PDF по страницам: каждая логическая строка — ячейки с координатами. */
+export async function readPdfRows(data: ArrayBuffer): Promise<{ pages: Page[]; count: number }> {
   const doc = await pdfjs.getDocument({
     data: new Uint8Array(data),
     useSystemFonts: true,
     disableFontFace: true,
   }).promise;
-  const rows: Row[] = [];
+  const pages: Page[] = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
     const tc = await page.getTextContent();
@@ -87,123 +212,396 @@ export async function readPdfRows(data: ArrayBuffer): Promise<{ rows: Row[]; pag
       if (list) list.push({ x, s });
       else map.set(y, [{ x, s }]);
     }
-    const ys = [...map.keys()].sort((a, b) => b - a);
-    for (const y of ys) {
-      rows.push({ y, cells: (map.get(y) ?? []).sort((a, b) => a.x - b.x) });
-    }
+    const rows = [...map.entries()]
+      .sort((a, b) => b[0] - a[0])
+      .map(([y, cells]) => ({ y, cells: cells.slice().sort((a, b) => a.x - b.x) }));
+    pages.push({ page: p, rows });
   }
-  return { rows, pages: doc.numPages };
+  return { pages, count: doc.numPages };
 }
 
-/** Разобрать строки PDF в разделы выписки. */
-export function parseSpeedRows(rows: Row[]): SpeedSection[] {
-  const sections: SpeedSection[] = [];
-  let cur: SpeedSection | null = null;
-  let order = 0;
-
-  for (const row of rows) {
-    order += 1;
-    const cells = row.cells.filter((c) => c.s && c.s.trim());
-    if (cells.length === 0) continue;
-    if (HEADER_RE.test(cells.map((c) => c.s).join(" "))) continue;
-    if (row.y < 40) continue;
-
-    const left = cells.filter((c) => c.x < 85);
-    const mid = cells.filter((c) => c.x >= 85 && c.x < 296);
-    const right = cells.filter((c) => c.x >= 296);
-
-    // Заголовок раздела: только средняя колонка, по центру, похож на маршрут.
-    if (left.length === 0 && right.length === 0 && mid.length > 0) {
-      const midText = compact(mid.map((c) => c.s).join(" "));
-      if (mid[0].x >= 180 && isRouteTitle(midText)) {
-        cur = {
-          title: compact(midText.replace(/\s*[-–—]\s*/g, " — ")),
-          lines: [],
-          brakeTests: [],
-          stations: [],
-          stationPos: [],
-        };
-        sections.push(cur);
-        continue;
-      }
-    }
-    if (!cur) continue;
-
-    // Пробы тормозов: «145,5 пт 60 км/ч – 859 м».
-    const midRest: Cell[] = [];
-    for (const c of mid) {
-      const m = /^(\d+(?:[,.]\d+)?)\s*пт\s+(\d+)\s*км\/ч\s*[–—-]\s*(\d+)\s*м/i.exec(c.s.trim());
-      if (m) {
-        cur.brakeTests.push({ km: m[1], speed: Number(m[2]), meters: Number(m[3]), pos: order });
-      } else {
-        midRest.push(c);
-      }
-    }
-
-    // Станции раздела (для поиска разделов по маршруту поездки).
-    const isStationRow = left.length > 0 && /^\d+(?:[,.]\d+)?$/.test(left[0].s.trim());
-    for (const c of midRest) {
-      const t = compact(c.s);
-      if (/^\d+(?:\/\d+)?$/.test(t)) continue;
-      if (!isStationName(t)) continue;
-      const lone = midRest.length === 1 && left.length === 0 && right.length === 0;
-      if ((isStationRow || (lone && t.split(" ").length <= 4)) && !cur.stations.includes(t)) {
-        cur.stations.push(t);
-        cur.stationPos.push(order);
-      }
-    }
-
-    const joinBand = (band: Cell[]) => compact(band.map((c) => c.s).join(" "));
-    const leftText = joinBand(left);
-    const midText = joinBand(midRest);
-    const rightText = joinBand(right);
-    if (!leftText && !midText && !rightText) continue;
-
-    // Километр станции слева приклеиваем к названию без разделителя.
-    const line =
-      leftText && midText && /^\d+(?:[,.]\d+)?$/.test(leftText)
-        ? cleanLine(`${leftText} ${midText}${rightText ? ` · ${rightText}` : ""}`)
-        : cleanLine([leftText, midText, rightText].filter(Boolean).join(" · "));
-    if (line && cur.lines[cur.lines.length - 1] !== line) cur.lines.push(line);
-  }
-
-  return sections;
+function extractBrakeKm(t: string): string | null {
+  if (!PT_RE.test(t)) return null;
+  const m = /^(\d+(?:[,.]\d+)?)\b/.exec(t.trim());
+  return m ? m[1] : null;
 }
 
-/** Прочитать PDF выписки и разобрать на разделы. */
-export async function parseSpeedPdf(data: ArrayBuffer): Promise<SpeedDoc> {
-  const { rows, pages } = await readPdfRows(data);
-  let sections = parseSpeedRows(rows);
-  if (sections.length === 0) {
-    throw new Error("В файле не найдены разделы выписки скоростей. Проверьте, что это PDF «Выписки допускаемых скоростей».");
-  }
-  sections = sections.map((s) => ({ ...s, title: s.title || "Без названия" }));
-  return { sections, pages };
-}
-
-/**
- * Оставить строки по галке «Есть порожние вагоны».
- * Галка стоит — оставляем «пор.ваг.» и обычные строки, «гружёным» убираем.
- * Галки нет — убираем «пор.ваг.».
- */
-export function filterSpeedLines(lines: string[], emptyWagons: boolean): string[] {
+function dedupe(list: string[]): string[] {
   const out: string[] = [];
-  for (const line of lines) {
-    const empty = EMPTY_RE.test(line);
-    const loaded = LOADED_RE.test(line);
-    if (emptyWagons) {
-      if (loaded && !empty) continue;
-    } else if (empty) {
-      continue;
-    }
-    if (!out.includes(line)) out.push(line);
+  for (const x of list) {
+    if (x && !out.includes(x)) out.push(x);
   }
   return out;
 }
 
-/** Строка пробы тормозов для поля «Ограничения и пробы»: «145,5 км — ПТ 60 км/ч, 859 м». */
-export function formatBrakeTest(test: BrakeTest): string {
-  return `${test.km} км — ПТ ${test.speed} км/ч, ${test.meters} м`;
+function normName(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/«|»|"|“|”/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\./g, "")
+    .trim();
+}
+
+function isStationNote(n: string): boolean {
+  return (
+    /(^|\s)(с\/д|стр\.|отпр|приб|парк|Съезд|Боковое|петлевой|бок\.?\s*напр)/i.test(n) ||
+    /(^|\s)(путь|пути)\b/i.test(n) ||
+    /\bветк[аи]\b/i.test(n)
+  );
+}
+
+function isLegNote(n: string): boolean {
+  return (
+    /ветв[ьи]\s*№|ветк[аи]\s*№/i.test(n) ||
+    /\d+\s*км[^;]{0,30}[-–—]|\d+\s*км\s*пк|\d+\s*км(?!\s*\/\s*ч)\b/i.test(n)
+  );
+}
+
+/** Разделить поток ячеек на разделы и колонки. */
+function splitSections(pages: Page[]): RawSection[] {
+  const sections: RawSection[] = [];
+  let cur: RawSection | null = null;
+  for (const pg of pages) {
+    const rightStart = rightStartForPage(pg);
+    const col3Start = rightStart - 58;
+    for (const r of pg.rows) {
+      const cells = r.cells.map((c) => ({ x: c.x, s: compact(c.s) })).filter((c) => c.s);
+      if (cells.length === 0) continue;
+      if (HEADER_RE.test(cells.map((c) => c.s).join(" "))) continue;
+      if (r.y < 40) continue;
+      if (cells.length === 1 && cells[0].x >= 180 && cells[0].x < rightStart - 10 && isRouteTitle(cells[0].s)) {
+        cur = {
+          title: compact(cells[0].s.replace(/\s*[-–—]\s*/g, " — ")),
+          page: pg.page,
+          raw: [],
+        };
+        sections.push(cur);
+        continue;
+      }
+      if (!cur) continue;
+      const left = cells.filter((c) => c.x < 80);
+      const mid = cells.filter((c) => c.x >= 80 && c.x < col3Start);
+      const col3 = cells.filter((c) => c.x >= col3Start && c.x < rightStart);
+      const right = cells.filter((c) => c.x >= rightStart);
+      cur.raw.push({
+        page: pg.page,
+        y: r.y,
+        coord: pg.page * 1000 + (800 - r.y),
+        left: left.map((c) => c.s),
+        mid: mid.map((c) => c.s),
+        col3: col3.map((c) => c.s),
+        right: right.map((c) => c.s),
+      });
+    }
+  }
+  return sections;
+}
+
+/** Разобрать один раздел: перегоны, станции, ограничения и пробы тормозов. */
+function parseSection(sec: RawSection): SpeedSection {
+  const anchors: Anchor[] = [];
+  const marks: { text: string; coord: number }[] = [];
+  const leftNums: { text: string; coord: number }[] = [];
+  const leftSpeeds: { text: string; coord: number }[] = [];
+  const col3nums: { text: string; coord: number }[] = [];
+  const col3tracks: { text: string; coord: number }[] = [];
+  const brakes: BrakeTest[] = [];
+  const rawNotes: { text: string; coord: number; ord: number }[] = [];
+
+  for (let idx = 0; idx < sec.raw.length; idx++) {
+    const row = sec.raw[idx];
+    let rowKind: "leg" | "station" | null = null;
+    let rowAnchor: Anchor | null = null;
+
+    // Пробы тормозов и маркеры станций — в средней колонке.
+    const midOther: string[] = [];
+    for (const t of row.mid) {
+      if (PT_RE.test(t)) {
+        const km = extractBrakeKm(t);
+        if (km) brakes.push({ km, ord: idx });
+        continue;
+      }
+      if (MARKER_RE.test(t)) {
+        marks.push({ text: cleanText(t), coord: row.coord });
+        continue;
+      }
+      midOther.push(t);
+    }
+    const midText = compact(midOther.join(" "));
+    if (midText) {
+      if (isLegText(midText)) {
+        const leg: AnchorLeg = {
+          kind: "leg",
+          title: normLegTitle(midText),
+          track: "",
+          speed: "",
+          notes: [],
+          ord: idx,
+          coord: row.coord,
+        };
+        anchors.push(leg);
+        rowKind = "leg";
+        rowAnchor = leg;
+      } else if (isStationName(midText)) {
+        const st: AnchorStation = {
+          kind: "station",
+          name: cleanText(midText),
+          km: "",
+          speed: "",
+          notes: [],
+          markers: [],
+          ord: idx,
+          coord: row.coord,
+        };
+        anchors.push(st);
+        rowKind = "station";
+        rowAnchor = st;
+      }
+    }
+
+    // Левая колонка: километр станции или постоянная скорость перегона.
+    for (const t of row.left) {
+      const s = cleanText(t);
+      if (/^\d+(?:\/\d+)*\s*км\/ч$/i.test(s)) {
+        leftSpeeds.push({ text: s, coord: row.coord });
+      } else if (/^\d+(?:[,.]\d+)?$/.test(s)) {
+        if (rowKind === "station" && rowAnchor && rowAnchor.kind === "station") rowAnchor.km = s;
+        else leftNums.push({ text: s, coord: row.coord });
+      } else if (/^\d+(?:[,.]\d+)?\s*км$/i.test(s)) {
+        if (rowKind === "station" && rowAnchor && rowAnchor.kind === "station") {
+          rowAnchor.km = s.replace(/\s*км$/i, "");
+        }
+      }
+    }
+
+    // Третья колонка: скорость станции или путь перегона.
+    const hasTrack = row.col3.some((t) => /путь|ветв|ветк|однопутка/i.test(t));
+    for (const t of row.col3) {
+      const s = cleanText(t);
+      if (/путь|ветв|ветк|однопутка/i.test(s)) {
+        col3tracks.push({ text: s, coord: row.coord });
+      } else if (/^\d+(?:\/\d+)*$/.test(s) && !hasTrack) {
+        col3nums.push({ text: s, coord: row.coord });
+      }
+    }
+
+    // Правая колонка: ограничения.
+    if (row.right.length > 0) {
+      rawNotes.push({ text: compact(row.right.join(" ")), coord: row.coord, ord: idx });
+    }
+  }
+
+  // Склеить разорванные переносом строки ограничения в целые фразы.
+  const notes: { text: string; coord: number }[] = [];
+  for (const frag of rawNotes) {
+    const f = frag.text;
+    const buf = notes[notes.length - 1];
+    let isNew = true;
+    if (buf) {
+      const prev = buf.text;
+      const prevDone = /км\/ч\s*[.;]?\s*$/i.test(prev);
+      const fLow = /^[а-яё]/.test(f);
+      if (/^(путь|пути|с\/д|стр\.)\s/i.test(f)) isNew = true;
+      else if (!prevDone && fLow) isNew = false;
+      else if (!prevDone && !/^[-–—]/.test(f) && !/^\d+\s*км/i.test(f) && !/^[А-ЯЁ]/.test(f)) isNew = false;
+      else isNew = true;
+    }
+    if (isNew) notes.push({ text: f, coord: frag.coord });
+    else buf.text = compact(`${buf.text} ${f}`);
+  }
+
+  const stationAnchors = anchors.filter((a): a is AnchorStation => a.kind === "station");
+  const legAnchors = anchors.filter((a): a is AnchorLeg => a.kind === "leg");
+  const nearest = <T extends { coord: number }>(arr: T[], coord: number): { a: T; d: number } | null => {
+    let best: T | null = null;
+    let bd = Infinity;
+    for (const a of arr) {
+      const d = Math.abs(a.coord - coord);
+      if (d < bd) {
+        bd = d;
+        best = a;
+      }
+    }
+    return best ? { a: best, d: bd } : null;
+  };
+
+  // Маркеры вида «Н – 20 км/ч» — к ближайшей станции.
+  for (const m of marks) {
+    const n = nearest(stationAnchors, m.coord);
+    if (n) n.a.markers.push(m.text);
+  }
+  // Километр станции может стоять на следующей строке.
+  for (const ln of leftNums) {
+    const n = nearest(stationAnchors, ln.coord);
+    if (n && n.d <= 16 && !n.a.km) n.a.km = ln.text;
+  }
+  // Постоянные скорости перегонов.
+  for (const ls of leftSpeeds) {
+    const n = nearest(legAnchors, ls.coord);
+    if (n && n.d <= 45 && !n.a.speed) n.a.speed = ls.text;
+  }
+  // Скорости станций («80/40»).
+  for (const c of col3nums) {
+    const n = nearest(stationAnchors, c.coord);
+    if (n && n.d <= 30 && !n.a.speed) n.a.speed = c.text;
+  }
+  // Пути и ветви перегонов.
+  for (const c of col3tracks) {
+    const n = nearest(legAnchors, c.coord);
+    if (n && n.d <= 45 && !n.a.track) n.a.track = c.text;
+  }
+
+  // Ограничения — к перегону или станции.
+  for (const nt of notes) {
+    const ns = nearest(stationAnchors, nt.coord);
+    const nl = nearest(legAnchors, nt.coord);
+    const cleanNote = cleanText(nt.text).replace(/[;\s]+$/, "");
+
+    const matchStationByName = (): AnchorStation | null => {
+      const low = normName(nt.text).replace(/^[-–—\s]+/, "");
+      let best: AnchorStation | null = null;
+      let bd = Infinity;
+      for (const st of stationAnchors) {
+        const nm = normName(st.name);
+        const first = nm.split(" ")[0];
+        if (low.startsWith(`${nm} `) || low === nm || low.startsWith(`${first} `)) {
+          const d = Math.abs(st.coord - nt.coord);
+          if (d < bd) {
+            bd = d;
+            best = st;
+          }
+        }
+      }
+      return best;
+    };
+
+    let target: Anchor | null = null;
+    if (ns && ns.d <= 8 && (!nl || ns.d < nl.d)) target = ns.a;
+    else if (isLegNote(nt.text) && nl) target = nl.a;
+    else {
+      const byName = matchStationByName();
+      if (byName) target = byName;
+      else if (isStationNote(nt.text) && ns) target = ns.a;
+      else target = !nl || (ns && ns.d <= nl.d) ? (ns?.a ?? null) : nl.a;
+    }
+    if (target) target.notes.push(cleanNote);
+  }
+
+  const entries: SpeedEntry[] = anchors
+    .map((a): SpeedEntry => {
+      if (a.kind === "station") {
+        return {
+          type: "station",
+          name: a.name,
+          km: a.km,
+          speed: a.speed,
+          markers: dedupe(a.markers),
+          notes: dedupe(a.notes),
+          ord: a.ord,
+        };
+      }
+      return {
+        type: "leg",
+        title: a.title,
+        track: a.track,
+        speed: a.speed,
+        notes: dedupe(a.notes),
+        ord: a.ord,
+      };
+    })
+    .sort((a, b) => a.ord - b.ord);
+  brakes.sort((a, b) => a.ord - b.ord);
+  return { title: sec.title, entries, brakes };
+}
+
+/** Прочитать PDF выписки и разобрать на разделы. */
+export async function parseSpeedPdf(data: ArrayBuffer): Promise<SpeedDoc> {
+  const { pages, count } = await readPdfRows(data);
+  const sections = splitSections(pages).map(parseSection);
+  if (sections.length === 0) {
+    throw new Error(
+      "В файле не найдены разделы выписки скоростей. Проверьте, что это PDF «Выписки допускаемых скоростей».",
+    );
+  }
+  return { sections, pages: count };
+}
+
+/** Оставить часть ограничения по галке «Есть порожние вагоны». */
+function keepPart(part: string, emptyWagons: boolean): boolean {
+  const empty = EMPTY_RE.test(part);
+  const loaded = LOADED_RE.test(part);
+  if (emptyWagons) return !(loaded && !empty);
+  return !empty;
+}
+
+/** Привести диапазон километров к виду «159 км пк4–154 км пк4». */
+function cleanRange(range: string): string {
+  let s = cleanText(range);
+  s = s.replace(
+    /(\d)\s*км\s*пк\s*(\d+)\s*[-–—]\s*(\d+)\s*км\s*пк\s*(\d+)/gi,
+    "$1 км пк$2–$3 км пк$4",
+  );
+  s = s.replace(/(\d+)\s*км\s*пк\s*(\d+)\s*[-–—]\s*(\d+)\s*[-–—]\s*(\d+)/gi, "$1 км пк $2–$3-$4");
+  return s;
+}
+
+function formatLeg(leg: SpeedLeg, emptyWagons: boolean): string {
+  const head = [leg.track, leg.speed].filter(Boolean).join(", ");
+  const groups: { range: string; parts: string[] }[] = [];
+  const plain: string[] = [];
+  for (const n of leg.notes) {
+    const m = /^(.+?)\s*[-–—]\s*(\d+(?:[,.]\d+)?\s*км\/ч.*)$/.exec(n);
+    if (m) {
+      const range = cleanRange(m[1]);
+      const sp = m[2].trim();
+      let g = groups.find((x) => x.range === range);
+      if (!g) {
+        g = { range, parts: [] };
+        groups.push(g);
+      }
+      if (!g.parts.includes(sp)) g.parts.push(sp);
+    } else {
+      plain.push(n);
+    }
+  }
+  const chunks: string[] = [];
+  for (const g of groups) {
+    const parts = g.parts.filter((p) => keepPart(p, emptyWagons));
+    if (parts.length > 0) chunks.push(`${g.range}: ${parts.join(", ")}`);
+  }
+  for (const p of plain) {
+    if (keepPart(p, emptyWagons)) chunks.push(p);
+  }
+  const tail = chunks.join("; ");
+  return `${leg.title}${head ? `: ${head}` : ""}${tail ? `; ${tail}` : ""}`;
+}
+
+function formatStation(st: SpeedStation, emptyWagons: boolean): string {
+  const notes = st.notes.filter((n) => keepPart(n, emptyWagons));
+  const tail: string[] = [];
+  const parts: string[] = [];
+  if (notes.length > 0) parts.push(notes.join("; "));
+  if (st.markers.length > 0) parts.push(st.markers.join(", "));
+  if (parts.length > 0) tail.push(parts.join("; "));
+  if (st.speed) tail.push(st.speed);
+  return `Станция ${st.name}${tail.length > 0 ? `: ${tail.join("; ")}` : ""}`;
+}
+
+/** Строки раздела для поля «Ограничения и пробы». */
+export function formatSectionLines(section: SpeedSection, emptyWagons: boolean): string[] {
+  const lines: string[] = [];
+  for (const e of section.entries) {
+    lines.push(e.type === "leg" ? formatLeg(e, emptyWagons) : formatStation(e, emptyWagons));
+  }
+  const seen = new Set<string>();
+  for (const b of section.brakes) {
+    if (seen.has(b.km)) continue;
+    seen.add(b.km);
+    lines.push(`${b.km} км — ПТ`);
+  }
+  return lines;
 }
 
 function normStation(value: string): string {
@@ -262,25 +660,124 @@ export function tripWaypoints(input: {
   return out;
 }
 
-/** Разделы документа, которые проходят по маршруту поездки в нужном направлении. */
-export function selectRouteSections<
-  T extends { stations: string[]; stationPos: number[]; brakeTests: { pos: number }[] },
->(sections: T[], waypoints: string[]): T[] {
-  const out: T[] = [];
-  for (const section of sections) {
-    const matched: { idx: number; pos: number }[] = [];
-    section.stations.forEach((station, i) => {
-      const idx = waypoints.findIndex((w) => stationMatches(station, w));
-      if (idx >= 0) matched.push({ idx, pos: section.stationPos[i] ?? 0 });
-    });
-    if (matched.length >= 2 && matched[0].idx < matched[matched.length - 1].idx) {
-      // Оставляем только пробы между первой и последней станцией маршрута в разделе.
-      const startPos = matched[0].pos;
-      const endPos = matched[matched.length - 1].pos;
-      out.push({
-        ...section,
-        brakeTests: section.brakeTests.filter((b) => b.pos >= startPos && b.pos <= endPos),
-      });
+function stationNames(sec: SpeedSection): string[] {
+  return sec.entries.filter((e): e is SpeedStation => e.type === "station").map((e) => e.name);
+}
+
+/**
+ * Подобрать разделы под маршрут поездки.
+ * Идём по точкам маршрута: раздел даёт кусок от станции до станции.
+ * Если в одном разделе маршрут заканчивается (поворот на другую ветку),
+ * берём следующий раздел с продолжением — например, Рыбное-Бекасово:
+ * сперва «Рыбное — Перово» до Воскресенска, затем «Воскресенск — Бекасово».
+ */
+export function selectRouteClips(sections: SpeedSection[], waypoints: string[]): RouteClip[] {
+  const clips: RouteClip[] = [];
+  let i = 0;
+  let guard = 0;
+  while (i < waypoints.length - 1 && guard++ < 30) {
+    let best: { section: SpeedSection; from: number; to: number; lastWp: number } | null = null;
+    for (const section of sections) {
+      const names = stationNames(section);
+      const from = names.findIndex((n) => stationMatches(n, waypoints[i]));
+      if (from < 0) continue;
+      let lastIdx = from;
+      let lastWp = i;
+      for (let w = i + 1; w < waypoints.length; w++) {
+        let found = -1;
+        for (let k = lastIdx + 1; k < names.length; k++) {
+          if (stationMatches(names[k], waypoints[w])) {
+            found = k;
+            break;
+          }
+        }
+        if (found >= 0) {
+          lastIdx = found;
+          lastWp = w;
+        } else break;
+      }
+      if (lastWp > i || (i === waypoints.length - 2 && lastIdx > from)) {
+        if (
+          !best ||
+          lastWp > best.lastWp ||
+          (lastWp === best.lastWp && lastIdx - from > best.to - best.from)
+        ) {
+          best = { section, from, to: lastIdx, lastWp };
+        }
+      }
+    }
+    if (best) {
+      clips.push({ section: best.section, from: best.from, to: best.to });
+      i = best.lastWp;
+      continue;
+    }
+    // Раздел стыка может не содержать станцию поворота: тогда берём его с начала.
+    if (i === waypoints.length - 2) {
+      let junction: { section: SpeedSection; to: number } | null = null;
+      for (const section of sections) {
+        const names = stationNames(section);
+        const idx = names.findIndex((n) => stationMatches(n, waypoints[i + 1]));
+        if (idx >= 0) {
+          junction = { section, to: idx };
+          break;
+        }
+      }
+      if (junction) {
+        clips.push({ section: junction.section, from: 0, to: junction.to });
+        i = waypoints.length - 1;
+        continue;
+      }
+    }
+    i++;
+  }
+  return clips;
+}
+
+type ClippedSection = { entries: SpeedEntry[]; brakes: BrakeTest[] };
+
+function clipSection(clip: RouteClip): ClippedSection {
+  const stations = clip.section.entries.filter((e): e is SpeedStation => e.type === "station");
+  const a = stations[clip.from];
+  const b = stations[clip.to];
+  if (!a || !b) return { entries: [], brakes: [] };
+  return {
+    entries: clip.section.entries.filter((e) => e.ord >= a.ord && e.ord <= b.ord),
+    brakes: clip.section.brakes.filter((x) => x.ord >= a.ord && x.ord <= b.ord),
+  };
+}
+
+/** Текст готовой выписки по маршруту поездки и отдельные строки проб тормозов. */
+export function clipsToLines(
+  clips: RouteClip[],
+  emptyWagons: boolean,
+): { lines: string[]; brakeKms: string[]; brakeLines: string[] } {
+  const lines: string[] = [];
+  const brakeKms: string[] = [];
+  const brakeLines: string[] = [];
+  const seen = new Set<string>();
+  for (const clip of clips) {
+    const { entries, brakes } = clipSection(clip);
+    for (const e of entries) {
+      lines.push(e.type === "leg" ? formatLeg(e, emptyWagons) : formatStation(e, emptyWagons));
+    }
+    for (const b of brakes) {
+      if (seen.has(b.km)) continue;
+      seen.add(b.km);
+      brakeKms.push(b.km);
+      brakeLines.push(`${b.km} км — ПТ`);
+    }
+  }
+  return { lines: [...lines, ...brakeLines], brakeKms, brakeLines };
+}
+
+/** Уникальные километры проб тормозов раздела (для проверки без форматирования). */
+export function sectionBrakeKms(section: SpeedSection): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const b of section.brakes) {
+    if (!seen.has(b.km)) {
+      seen.add(b.km);
+      out.push(b.km);
     }
   }
   return out;
