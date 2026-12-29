@@ -48,6 +48,7 @@ import {
   type TripSurrender,
   type TripWork,
 } from "../lib/trips";
+import { acceptanceNorms } from "../lib/acceptanceNorms";
 import { HISTORY_LIMIT, loadTripHistory, removeTripHistory, saveTripHistory, type TripHistory } from "../lib/tripHistory";
 import { formatMoney, loadEarnings, tripEarnings } from "../lib/earnings";
 import { newId } from "../lib/storage";
@@ -633,6 +634,19 @@ function StartTab({ trip, commit }: TabProps) {
             max={4}
           />
         </div>
+        <label className="field">
+          <span className="field-label">Записывающее устройство</span>
+          <select
+            value={start.recordingDevice}
+            onChange={(e) => setStart({ recordingDevice: e.target.value }, "recordingDevice")}
+            aria-label="Записывающее устройство"
+          >
+            <option value="лента">Лента</option>
+            <option value="кассета">Кассета</option>
+            <option value="модуль">Модуль</option>
+            <option value="блок">БЛОК</option>
+          </select>
+        </label>
         <label className="check-line">
           <input type="checkbox" checked={start.sme} onChange={(e) => setStart({ sme: e.target.checked }, "sme")} />
           <span>СМЕ — система многих единиц</span>
@@ -810,6 +824,7 @@ function MeterBlock({
 
 function AcceptanceTab({ trip, commit }: TabProps) {
   const a = trip.acceptance;
+  const start = trip.start;
   const sme = trip.start.sme;
   const setA = (patch: Partial<TripAcceptance>, key: string) =>
     commit((t) => ({ ...t, acceptance: { ...t.acceptance, ...patch } }), `acc.${key}`);
@@ -822,8 +837,59 @@ function AcceptanceTab({ trip, commit }: TabProps) {
       `acc.${which}.${field}`,
     );
 
+  const scenarios = Array.from(new Set(acceptanceNorms.map((n) => n.scenario))).sort();
+  const normDevice = start.recordingDevice === "лента" ? "лента" : "кассета";
+  const applyNorm = () => {
+    const norm = acceptanceNorms.find(
+      (n) =>
+        n.scenario === a.normScenario && n.device === normDevice && n.sections === start.sections,
+    );
+    if (!norm || !trip.start.reportAt) return;
+    const report = new Date(trip.start.reportAt);
+    if (Number.isNaN(report.getTime())) return;
+    const fmt = (d: Date) =>
+      `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const add = (mins: number) => {
+      const d = new Date(report.getTime() + mins * 60000);
+      return fmt(d);
+    };
+    setA(
+      {
+        startTime: add(norm.arrivalToAcceptance),
+        endTime: add(norm.arrivalToAcceptance + norm.acceptance),
+        kpOutTime: add(norm.arrivalToKp),
+        kpOutOnTracks: false,
+      },
+      "norm",
+    );
+  };
+
   return (
     <div className="stack">
+      <div className="card form">
+        <h3>Норма ПЗВ</h3>
+        <label className="field">
+          <span className="field-label">Сценарий приёмки</span>
+          <select
+            value={a.normScenario}
+            onChange={(e) => setA({ normScenario: e.target.value }, "normScenario")}
+            aria-label="Сценарий приёмки"
+          >
+            <option value="">Не выбрано</option>
+            {scenarios.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="hint">
+          Устройство: {normDevice}; секций: {start.sections}. Норма берётся из таблицы ТЧЭ-38.
+        </p>
+        <button type="button" className="btn btn-secondary" onClick={applyNorm}>
+          Рассчитать по норме
+        </button>
+      </div>
       <div className="card form">
         <h3>Время приёмки</h3>
         <div className="grid-2">

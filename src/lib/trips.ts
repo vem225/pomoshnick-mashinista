@@ -46,6 +46,7 @@ export type TripStart = {
   locomotiveNumber: string;
   sme: boolean;
   track: string;
+  recordingDevice: string; // лента / кассета / модуль / БЛОК
 };
 
 export type TripEnd = {
@@ -79,6 +80,7 @@ export type TripAcceptance = {
   endTime: string; // конец приёмки, HH:MM
   kpOutTime: string; // проследование КП при выходе, HH:MM
   kpOutOnTracks: boolean; // КП на путях — время не нужно
+  normScenario: string; // выбранный сценарий нормы ПЗВ
 };
 
 export type TripSand = {
@@ -701,6 +703,7 @@ function buildEmptyTrip(id: string = newId()): Trip {
       locomotiveNumber: "",
       sme: false,
       track: "",
+      recordingDevice: "лента",
     },
     end: { handover1: "", report2: "", handover2: "" },
     acceptance: {
@@ -725,6 +728,7 @@ function buildEmptyTrip(id: string = newId()): Trip {
       endTime: "",
       kpOutTime: "",
       kpOutOnTracks: false,
+      normScenario: "",
     },
     runningGear: null,
     sandAcceptance: emptySand(),
@@ -796,6 +800,7 @@ export function normalizeTrip(raw: unknown): Trip {
       locomotiveNumber: text(rStart.locomotiveNumber),
       sme: rStart.sme === true,
       track: text(rStart.track),
+      recordingDevice: text(rStart.recordingDevice) || "лента",
     },
     end: {
       handover1: text(rEnd.handover1),
@@ -824,6 +829,7 @@ export function normalizeTrip(raw: unknown): Trip {
       endTime: text(rAcc.endTime),
       kpOutTime: text(rAcc.kpOutTime),
       kpOutOnTracks: rAcc.kpOutOnTracks === true || rAcc.kpOut === "ok",
+      normScenario: text(rAcc.normScenario),
     },
     runningGear: check(r.runningGear),
     sandAcceptance: normalizeSand(r.sandAcceptance ?? r.sand),
