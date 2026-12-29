@@ -5,10 +5,14 @@
 
 export type RouteStation = { name: string; km: number };
 
+export type RouteTrack = { from: string; to: string; track: string };
+
 export type RouteVariant = {
   id: string;
   title: string;
   stations: RouteStation[];
+  /** Путь следования по участкам: от станции до станции. */
+  tracks?: RouteTrack[];
 };
 
 export type Shoulder = {
@@ -40,6 +44,11 @@ export const SHOULDERS: Shoulder[] = [
           { name: "Шиферная", km: 94 },
           { name: "Воскресенск", km: 89.8 },
         ],
+        tracks: [
+          { from: "Рыбное", to: "Шиферная", track: "1 путь" },
+          { from: "Шиферная", to: "Малино", track: "2 путь" },
+          { from: "Малино", to: "Бекасово", track: "2 путь" },
+        ],
       },
       { id: "uzunovo", title: "Через Узуново", stations: [] },
     ],
@@ -63,6 +72,15 @@ export function findShoulder(from: string, to: string): Shoulder | null {
       (s) => (s.from.toLowerCase() === a && s.to.toLowerCase() === b) || (s.from.toLowerCase() === b && s.to.toLowerCase() === a),
     ) ?? null
   );
+}
+
+/** Путь следования по плечу и пути: «Рыбное — Шиферная: 1 путь; ...». */
+export function routeTrackText(from: string, to: string, routeVia: string): string {
+  const shoulder = findShoulder(from, to);
+  if (!shoulder) return "";
+  const variant = shoulder.variants.find((v) => v.id === routeVia);
+  if (!variant?.tracks || variant.tracks.length === 0) return "";
+  return variant.tracks.map((t) => `${t.from} — ${t.to}: ${t.track}`).join("; ");
 }
 
 /** Километр в виде «180,5 км». */

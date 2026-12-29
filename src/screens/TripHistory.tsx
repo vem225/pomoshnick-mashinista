@@ -21,7 +21,7 @@ import {
   type TripSand,
 } from "../lib/trips";
 import { removeTripHistory } from "../lib/tripHistory";
-import { findShoulder } from "../lib/routes";
+import { findShoulder, routeTrackText } from "../lib/routes";
 import { brakingLabel, formatStopMinutes, minStopMinutes } from "../lib/stopNorms";
 import { loadDriverProfile } from "../lib/settings";
 import { sectionName } from "./SandTab";
@@ -212,6 +212,12 @@ function TripReport({ trip }: { trip: Trip }) {
           const shoulder = findShoulder(trip.work.stretchFrom, trip.work.stretchTo);
           const variant = shoulder?.variants.find((v) => v.id === trip.work.routeVia);
           return variant ? <ReportRow label="Путь" value={variant.title} /> : null;
+        })()}
+        {(() => {
+          const track =
+            trip.work.routeTrack.trim() ||
+            routeTrackText(trip.work.stretchFrom, trip.work.stretchTo, trip.work.routeVia);
+          return track ? <ReportRow label="Путь следования" value={track} /> : null;
         })()}
         {trip.work.stops.map((stop, i) =>
           i === 0 ? (

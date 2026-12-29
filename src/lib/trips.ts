@@ -114,6 +114,7 @@ export type TripWork = {
   stretchFrom: string; // станция отправления перегона
   stretchTo: string; // станция назначения перегона
   routeVia: string; // id пути (через что едем), например «voskresensk»
+  routeTrack: string; // путь следования по участкам: вручную или автоматически
   permanentLimits: PermanentLimit[]; // постоянные выписки скоростей: включённые группы
   stops: TripStop[]; // остановки в пути
   limitNotes: string; // ограничения скорости и пробы тормозов (одно поле)
@@ -529,6 +530,7 @@ function normalizeWork(value: unknown): TripWork {
     stretchFrom: text(w.stretchFrom),
     stretchTo: text(w.stretchTo),
     routeVia: text(w.routeVia),
+    routeTrack: text(w.routeTrack),
     permanentLimits,
     stops,
     limitNotes,
@@ -665,6 +667,7 @@ function buildEmptyTrip(id: string = newId()): Trip {
       stretchFrom: "",
       stretchTo: "",
       routeVia: "",
+      routeTrack: "",
       permanentLimits: [],
       stops: [],
       limitNotes: "",

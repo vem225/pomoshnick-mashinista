@@ -53,7 +53,7 @@ import { formatMoney, loadEarnings, tripEarnings } from "../lib/earnings";
 import { newId } from "../lib/storage";
 import { DRIVER_ROLES, loadDriverProfile } from "../lib/settings";
 import { stationFromDepot } from "../lib/depots";
-import { SHOULDERS, findShoulder, formatKm } from "../lib/routes";
+import { SHOULDERS, findShoulder, formatKm, routeTrackText } from "../lib/routes";
 import { calcTrainPosition, formatKmPicket } from "../lib/position";
 import {
   clipsToLines,
@@ -1815,6 +1815,27 @@ function WorkTab({ trip, commit }: TabProps) {
               </div>
             </div>
           )}
+          {(() => {
+            const autoTrack = routeTrackText(w.stretchFrom, w.stretchTo, w.routeVia);
+            if (!autoTrack && !w.routeTrack.trim()) return null;
+            return (
+              <label className="field">
+                <span className="field-label">Путь следования</span>
+                <input
+                  value={w.routeTrack.trim() ? w.routeTrack : autoTrack}
+                  onChange={(e) => setW({ routeTrack: e.target.value }, "routeTrack")}
+                  placeholder="Например, Рыбное — Шиферная: 1 путь"
+                  maxLength={300}
+                  aria-label="Путь следования"
+                />
+                <p className="hint">
+                  {w.routeTrack.trim()
+                    ? "Путь указан вручную. Чтобы вернуть автоматический, очистите поле."
+                    : "Подставляется сам по выбранному перегону и пути. Можно поправить вручную."}
+                </p>
+              </label>
+            );
+          })()}
           <label className="field">
             <span className="field-label">Номер поезда</span>
             <input
