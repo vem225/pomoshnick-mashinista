@@ -54,6 +54,7 @@ import { newId } from "../lib/storage";
 import { DRIVER_ROLES, loadDriverProfile } from "../lib/settings";
 import { stationFromDepot } from "../lib/depots";
 import { SHOULDERS, findShoulder, formatKm } from "../lib/routes";
+import { calcTrainPosition, formatKmPicket } from "../lib/position";
 import {
   STOP_BRAKING_OPTIONS,
   STOP_NORM_SOURCE,
@@ -1302,6 +1303,77 @@ function StopNormHint({ norm, stop }: { norm: StopNorm; stop: TripStop }) {
   );
 }
 
+function TrainPositionCard({
+  trip,
+  work,
+  setW,
+}: {
+  trip: Trip;
+  work: TripWork;
+  setW: (patch: Partial<TripWork>, key: string) => void;
+}) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
+  const shoulder = findShoulder(work.stretchFrom, work.stretchTo);
+  const variant = shoulder?.variants.find((v) => v.id === work.routeVia) ?? null;
+  const stations = variant?.stations ?? [];
+  const manual = stations.some((s) => s.name === work.positionStation);
+  const pos = stations.length
+    ? calcTrainPosition({
+        stations,
+        stops: work.stops,
+        reportAt: trip.start.reportAt,
+        now,
+        manualStation: work.positionStation,
+      })
+    : null;
+  const clock = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  return (
+    <div className="card position-card" aria-label="Примерное положение поезда">
+      <div className="position-head">
+        <span className="field-label">Где сейчас поезд</span>
+        <span className="position-time">Сейчас {clock}</span>
+      </div>
+      {pos ? (
+        <>
+          <strong className="position-km">
+            {pos.mode === "moving" ? "≈ " : ""}
+            {formatKmPicket(pos.km)}
+          </strong>
+          <span className="position-place">{pos.place}</span>
+          <span className="position-note">{pos.note}</span>
+        </>
+      ) : (
+        <p className="hint">
+          {stations.length === 0
+            ? "Выберите путь в разделе «Перегон», чтобы приложение считало километр по станциям."
+            : "Укажите время отправления и остановки с названиями станций из списка пути — приложение посчитает примерный километр по времени."}
+        </p>
+      )}
+      {stations.length > 0 && (
+        <label className="field position-select">
+          <span className="field-label">Я на станции (вручную)</span>
+          <select
+            value={manual ? work.positionStation : ""}
+            onChange={(e) => setW({ positionStation: e.target.value }, "positionStation")}
+            aria-label="Я на станции"
+          >
+            <option value="">Считать по времени</option>
+            {stations.map((s) => (
+              <option key={s.name} value={s.name}>
+                {s.name} · {formatKm(s.km)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
 function WorkTab({ trip, commit }: TabProps) {
   const w = trip.work;
   const [sub, setSub] = useState<WorkSub>("train");
@@ -1533,6 +1605,7 @@ function WorkTab({ trip, commit }: TabProps) {
 
   return (
     <div className="stack">
+      <TrainPositionCard trip={trip} work={w} setW={setW} />
       <div className="subtabs" role="tablist" aria-label="Подразделы поездной работы">
         {WORK_SUBS.map((s) => (
           <button

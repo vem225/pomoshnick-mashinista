@@ -124,6 +124,7 @@ export type TripWork = {
   trainKind: StopTrainKind; // тип поезда для нормы стоянки: грузовой или пассажирский
   trackProfile: StopTrackProfile; // профиль пути для нормы стоянки: равнинный или горный
   coldWeather: boolean; // мороз: время выдержки после торможения ×1,5
+  positionStation: string; // станция, выбранная вручную для показания километра
 };
 
 /** Следование пассажиром после смены. */
@@ -537,6 +538,7 @@ function normalizeWork(value: unknown): TripWork {
     trainKind: w.trainKind === "passenger" ? "passenger" : "freight",
     trackProfile: w.trackProfile === "mountain" ? "mountain" : "plain",
     coldWeather: w.coldWeather === true,
+    positionStation: text(w.positionStation),
   };
 }
 
@@ -670,6 +672,7 @@ function buildEmptyTrip(id: string = newId()): Trip {
       trainKind: "freight",
       trackProfile: "plain",
       coldWeather: false,
+      positionStation: "",
     },
     sandSurrender: emptySand(),
     surrender: emptySurrender(),

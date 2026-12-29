@@ -1693,6 +1693,49 @@ textarea:focus-visible {
   letter-spacing: 0.04em;
 }
 
+/* Плашка «Где сейчас поезд» */
+
+.position-card {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.95rem;
+  border: 1px solid var(--border);
+  background: linear-gradient(135deg, var(--hero-from), var(--hero-to));
+}
+
+.position-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.position-time {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.position-km {
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.position-place {
+  font-weight: 600;
+}
+
+.position-note {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.position-select {
+  margin-top: 0.35rem;
+}
+
 .stop-settings {
   display: grid;
   gap: 0.55rem;
