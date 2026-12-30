@@ -1,7 +1,29 @@
 {
   "name": "pomoshchnik-mashinista",
+  "version": "1.0.0",
   "private": true,
-  "version": "0.17.0",
+  "description": "Помощник машиниста — поездки, смены, заработок и заметки для локомотивной бригады. Работает офлайн.",
+  "author": "Вадим (vem225)",
+  "license": "MIT",
+  "homepage": "https://pomoshchnik-mashinista-6gkipj-preview.freebuff.site",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vem225/pomoshnick-mashinista.git"
+  },
+  "bugs": {
+    "url": "https://github.com/vem225/pomoshnick-mashinista/issues"
+  },
+  "keywords": [
+    "railway",
+    "locomotive",
+    "tachograph",
+    "pwa",
+    "tauri",
+    "react"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

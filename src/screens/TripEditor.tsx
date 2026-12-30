@@ -49,6 +49,14 @@ import {
   type TripWork,
 } from "../lib/trips";
 import { acceptanceNorms } from "../lib/acceptanceNorms";
+import { surrenderNorms } from "../lib/surrenderNorms";
+import {
+  groupNormScenarios,
+  withOnTracksGroup,
+  ON_TRACKS_ACCEPTANCE,
+  ON_TRACKS_MINUTES,
+  ON_TRACKS_SURRENDER,
+} from "../lib/normGroups";
 import { HISTORY_LIMIT, loadTripHistory, removeTripHistory, saveTripHistory, type TripHistory } from "../lib/tripHistory";
 import { formatMoney, loadEarnings, tripEarnings } from "../lib/earnings";
 import { newId } from "../lib/storage";
@@ -727,6 +735,46 @@ function PersonFields({
 
 /* ===== Приёмка ===== */
 
+/** Прибавить минуты к времени HH:MM. Через полночь время переносится на следующие сутки. */
+function addMinutesToTime(time: string, minutes: number): string | null {
+  const m = /^(\d{1,2}):(\d{2})/.exec(time);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  const total = (((h * 60 + min + minutes) % 1440) + 1440) % 1440;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
+}
+
+/** Время окончательного прибытия из «Поездной работы»: последняя остановка с прибытием. */
+function finalArrivalTime(trip: Trip): string {
+  const stops = trip.work.stops;
+  const marked = [...stops].reverse().find((s) => s.finalArrival && s.arrival.trim());
+  if (marked) return marked.arrival.trim();
+  const last = [...stops].reverse().find((s) => s.arrival.trim());
+  return last ? last.arrival.trim() : "";
+}
+
+/** Дата и время сдачи для нормы на путях: дата явки, при необходимости следующие сутки. */
+function combineShiftDateTime(trip: Trip, time: string): string {
+  const m = /^(\d{1,2}):(\d{2})/.exec(time);
+  if (!m) return "";
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return "";
+  const report = new Date(trip.start.reportAt);
+  const handover = new Date(trip.surrender.handoverAt);
+  const reportOk = Boolean(trip.start.reportAt) && !Number.isNaN(report.getTime());
+  let base = new Date();
+  if (reportOk) base = report;
+  else if (trip.surrender.handoverAt && !Number.isNaN(handover.getTime())) base = handover;
+  const result = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h, min, 0, 0);
+  if (reportOk && result.getTime() <= report.getTime()) result.setDate(result.getDate() + 1);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${result.getFullYear()}-${pad(result.getMonth() + 1)}-${pad(result.getDate())}T${pad(result.getHours())}:${pad(result.getMinutes())}`;
+}
+
 /** Проследование КП: кнопка «На путях» и время. На путях время не нужно. */
 function KpField({
   label,
@@ -837,13 +885,35 @@ function AcceptanceTab({ trip, commit }: TabProps) {
       `acc.${which}.${field}`,
     );
 
-  const scenarios = Array.from(new Set(acceptanceNorms.map((n) => n.scenario))).sort();
+  const scenarioGroups = withOnTracksGroup(groupNormScenarios(acceptanceNorms), ON_TRACKS_ACCEPTANCE);
+  const onTracks = a.normScenario === ON_TRACKS_ACCEPTANCE;
   const normDevice = start.recordingDevice === "лента" ? "лента" : "кассета";
+  const norm = onTracks
+    ? undefined
+    : acceptanceNorms.find(
+        (n) =>
+          n.scenario === a.normScenario && n.device === normDevice && n.sections === start.sections,
+      );
+  const reportOk = (() => {
+    const d = new Date(trip.start.reportAt);
+    return Boolean(trip.start.reportAt) && !Number.isNaN(d.getTime());
+  })();
+  const tracksStartOk = Boolean(addMinutesToTime(a.startTime, ON_TRACKS_MINUTES));
+  const setAccStart = (value: string) => {
+    if (onTracks) {
+      const endTime = addMinutesToTime(value, ON_TRACKS_MINUTES) ?? "";
+      setA({ startTime: value, endTime }, "startTime");
+    } else {
+      setA({ startTime: value }, "startTime");
+    }
+  };
   const applyNorm = () => {
-    const norm = acceptanceNorms.find(
-      (n) =>
-        n.scenario === a.normScenario && n.device === normDevice && n.sections === start.sections,
-    );
+    if (onTracks) {
+      const endTime = addMinutesToTime(a.startTime, ON_TRACKS_MINUTES);
+      if (!endTime) return;
+      setA({ endTime }, "norm");
+      return;
+    }
     if (!norm || !trip.start.reportAt) return;
     const report = new Date(trip.start.reportAt);
     if (Number.isNaN(report.getTime())) return;
@@ -876,17 +946,46 @@ function AcceptanceTab({ trip, commit }: TabProps) {
             aria-label="Сценарий приёмки"
           >
             <option value="">Не выбрано</option>
-            {scenarios.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
+            {scenarioGroups.map((g) => (
+              <optgroup key={g.station} label={g.station}>
+                {g.scenarios.map((scenario) => (
+                  <option key={scenario} value={scenario}>
+                    {scenario}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </label>
-        <p className="hint">
-          Устройство: {normDevice}; секций: {start.sections}. Норма берётся из таблицы ТЧЭ-38.
-        </p>
-        <button type="button" className="btn btn-secondary" onClick={applyNorm}>
+        {!onTracks && (
+          <p className="hint">
+            Устройство: {normDevice}; секций: {start.sections}. Норма берётся из таблицы ТЧЭ-38.
+          </p>
+        )}
+        {a.normScenario && !onTracks && !norm && (
+          <p className="cloud-msg err" role="alert">
+            Для этого сценария нет нормы при устройстве «{start.recordingDevice || "не выбрано"}» и{" "}
+            {start.sections} секц. Проверьте устройство и число секций в начале поездки.
+          </p>
+        )}
+        {norm && (
+          <p className="hint">
+            Приёмка: {norm.arrivalToAcceptance}–{norm.arrivalToAcceptance + norm.acceptance} мин от явки;
+            КП: {norm.arrivalToKp} мин; отправление: {norm.arrivalToDeparture} мин.
+          </p>
+        )}
+        {onTracks && (
+          <p className="hint">
+            Приёмка на путях занимает {ON_TRACKS_MINUTES} мин. Конец приёмки считается сам: время вставки кассеты +{" "}
+            {ON_TRACKS_MINUTES} мин.
+          </p>
+        )}
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={applyNorm}
+          disabled={onTracks ? !tracksStartOk : !norm || !reportOk}
+        >
           Рассчитать по норме
         </button>
       </div>
@@ -894,16 +993,23 @@ function AcceptanceTab({ trip, commit }: TabProps) {
         <h3>Время приёмки</h3>
         <div className="grid-2">
           <label className="field">
-            <span className="field-label">Начало приёмки</span>
+            <span className="field-label">{onTracks ? "Время вставки кассеты" : "Начало приёмки"}</span>
             <input
               type="time"
               value={a.startTime}
-              onChange={(e) => setA({ startTime: e.target.value }, "startTime")}
+              onChange={(e) => setAccStart(e.target.value)}
+              aria-label={onTracks ? "Время вставки кассеты" : "Начало приёмки"}
             />
           </label>
           <label className="field">
             <span className="field-label">Конец приёмки</span>
-            <input type="time" value={a.endTime} onChange={(e) => setA({ endTime: e.target.value }, "endTime")} />
+            <input
+              type="time"
+              value={a.endTime}
+              onChange={(e) => setA({ endTime: e.target.value }, "endTime")}
+              readOnly={onTracks}
+              aria-label="Конец приёмки"
+            />
           </label>
         </div>
         <KpField
@@ -2491,8 +2597,119 @@ function SurrenderTab({ trip, commit }: TabProps) {
       `surrender.${which}.${field}`,
     );
 
+  const scenarioGroups = withOnTracksGroup(groupNormScenarios(surrenderNorms), ON_TRACKS_SURRENDER);
+  const onTracks = s.normScenario === ON_TRACKS_SURRENDER;
+  const normDevice = trip.start.recordingDevice === "лента" ? "лента" : "кассета";
+  const norm = onTracks
+    ? undefined
+    : surrenderNorms.find(
+        (n) =>
+          n.scenario === s.normScenario && n.device === normDevice && n.sections === trip.start.sections,
+      );
+  const handoverOk = (() => {
+    const d = new Date(s.handoverAt);
+    return Boolean(s.handoverAt) && !Number.isNaN(d.getTime());
+  })();
+  const arrival = onTracks ? finalArrivalTime(trip) : "";
+  const arrivalEnd = addMinutesToTime(arrival, ON_TRACKS_MINUTES);
+  const applyNorm = () => {
+    if (onTracks) {
+      if (!arrivalEnd) return;
+      const handoverAt = combineShiftDateTime(trip, arrivalEnd);
+      if (!handoverAt) return;
+      setS({ startTime: arrival, endTime: arrivalEnd, handoverAt }, "norm");
+      return;
+    }
+    if (!norm) return;
+    const anchor = new Date(s.handoverAt);
+    if (!s.handoverAt || Number.isNaN(anchor.getTime())) return;
+    const fmt = (d: Date) =>
+      `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const before = (mins: number) => fmt(new Date(anchor.getTime() - mins * 60000));
+    // Норма считается назад от окончания работы (дата и время сдачи).
+    const endTime = before(norm.handoverToEnd);
+    const startTime = before(norm.handoverToEnd + norm.handover);
+    const kpInTime = before(norm.handoverToEnd + norm.handover + norm.kpToHandoverStart);
+    setS({ startTime, endTime, kpInTime, kpInOnTracks: false }, "norm");
+  };
+
+  // Сдача на путях: время считается само по окончательному прибытию.
+  useEffect(() => {
+    if (!onTracks || !arrivalEnd) return;
+    const handoverAt = combineShiftDateTime(trip, arrivalEnd);
+    if (!handoverAt) return;
+    if (s.startTime === arrival && s.endTime === arrivalEnd && s.handoverAt === handoverAt) return;
+    setS({ startTime: arrival, endTime: arrivalEnd, handoverAt }, "norm");
+  });
+
   return (
     <div className="stack">
+      <div className="card form">
+        <h3>Норма ПЗВ</h3>
+        <label className="field">
+          <span className="field-label">Сценарий сдачи</span>
+          <select
+            value={s.normScenario}
+            onChange={(e) => setS({ normScenario: e.target.value }, "normScenario")}
+            aria-label="Сценарий сдачи"
+          >
+            <option value="">Не выбрано</option>
+            {scenarioGroups.map((g) => (
+              <optgroup key={g.station} label={g.station}>
+                {g.scenarios.map((scenario) => (
+                  <option key={scenario} value={scenario}>
+                    {scenario}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        {!onTracks && (
+          <p className="hint">
+            Устройство: {normDevice}; секций: {trip.start.sections}. Норма берётся из таблицы ТЧЭ-38.
+          </p>
+        )}
+        {s.normScenario && !onTracks && !norm && (
+          <p className="cloud-msg err" role="alert">
+            Для этого сценария нет нормы при устройстве «{trip.start.recordingDevice || "не выбрано"}» и{" "}
+            {trip.start.sections} секц. Проверьте устройство и число секций в начале поездки.
+          </p>
+        )}
+        {norm && (
+          <p className="hint">
+            КП: +{norm.arrivalToKp} мин от прибытия; сдача: {norm.handover} мин; окончание работы: +
+            {norm.arrivalToEnd} мин от прибытия.
+          </p>
+        )}
+        {onTracks && (
+          <p className="hint">
+            Сдача на путях занимает {ON_TRACKS_MINUTES} мин от момента окончательного прибытия на станцию.
+          </p>
+        )}
+        {onTracks && arrivalEnd && (
+          <p className="hint">
+            Окончательное прибытие: {arrival}; начало сдачи: {arrival}; конец сдачи: {arrivalEnd}.
+          </p>
+        )}
+        {onTracks && !arrivalEnd && (
+          <p className="hint">
+            Укажите время прибытия последней остановки в «Поездной работе» (галочка «Окончательное прибытие»).
+          </p>
+        )}
+        {!onTracks && !handoverOk && (
+          <p className="hint">Укажите дату и время сдачи ниже, чтобы рассчитать время сдачи по норме.</p>
+        )}
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={applyNorm}
+          disabled={onTracks ? !arrivalEnd : !norm || !handoverOk}
+        >
+          Рассчитать по норме
+        </button>
+      </div>
+
       <div className="card form">
         <h3>Сдача</h3>
         <label className="field">
@@ -2532,10 +2749,10 @@ function SurrenderTab({ trip, commit }: TabProps) {
       </div>
 
       <div className="card form">
-        <h3>Время приёмки</h3>
+        <h3>Время сдачи</h3>
         <div className="grid-2">
           <label className="field">
-            <span className="field-label">Начало приёмки</span>
+            <span className="field-label">Начало сдачи</span>
             <input
               type="time"
               value={s.startTime}
@@ -2543,7 +2760,7 @@ function SurrenderTab({ trip, commit }: TabProps) {
             />
           </label>
           <label className="field">
-            <span className="field-label">Конец приёмки</span>
+            <span className="field-label">Конец сдачи</span>
             <input type="time" value={s.endTime} onChange={(e) => setS({ endTime: e.target.value }, "endTime")} />
           </label>
         </div>

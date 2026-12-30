@@ -1,0 +1,38 @@
+name: Ошибка
+description: Что-то работает не так, как должно
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло
+      description: Опишите ошибку и что вы ожидали увидеть.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить
+      placeholder: |
+        1. Открыть...
+        2. Нажать...
+        3. Увидеть...
+  - type: input
+    id: device
+    attributes:
+      label: Устройство и версия Android
+      placeholder: Например, Xiaomi Redmi Note 12, Android 14
+  - type: input
+    id: version
+    attributes:
+      label: Версия приложения
+      placeholder: Например, 1.0.0
+  - type: dropdown
+    id: where
+    attributes:
+      label: Где открыто
+      options:
+        - APK на Android
+        - В браузере
+        - Одним HTML-файлом
+        - Приложение на компьютере

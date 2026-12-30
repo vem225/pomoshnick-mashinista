@@ -1,7 +1,10 @@
 [package]
 name = "pomoshchnik-mashinista"
-version = "0.5.0"
-description = "Помощник машиниста"
+version = "1.0.0"
+description = "Помощник машиниста — учёт поездок, смен и заработка"
+authors = ["Вадим (vem225)"]
+license = "MIT"
+repository = "https://github.com/vem225/pomoshnick-mashinista"
 edition = "2021"
 
 [profile.release]

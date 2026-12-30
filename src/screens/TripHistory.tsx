@@ -264,8 +264,8 @@ function TripReport({ trip }: { trip: Trip }) {
       <div className="report-group">
         <h4>Сдача</h4>
         <ReportRow label="Дата и время сдачи" value={formatReportAt(trip.surrender.handoverAt) || "—"} />
-        <ReportRow label="Начало приёмки" value={trip.surrender.startTime || "—"} />
-        <ReportRow label="Конец приёмки" value={trip.surrender.endTime || "—"} />
+        <ReportRow label="Начало сдачи" value={trip.surrender.startTime || "—"} />
+        <ReportRow label="Конец сдачи" value={trip.surrender.endTime || "—"} />
         <ReportRow
           label="Проследование КП при заходе"
           value={trip.surrender.kpInOnTracks ? "На путях" : trip.surrender.kpInTime || "—"}
@@ -305,6 +305,15 @@ function TripReport({ trip }: { trip: Trip }) {
 export default function TripHistory({ onBack, onEdit }: { onBack: () => void; onEdit: (id: string) => void }) {
   const [trips, setTrips] = useState<Trip[]>(() => loadTrips());
   const [openId, setOpenId] = useState<string | null>(null);
+  // Новые поездки сверху, поездки без даты — в конце.
+  const sortedTrips = [...trips].sort((a, b) => {
+    const ka = a.start.reportAt || "";
+    const kb = b.start.reportAt || "";
+    if (!ka && !kb) return 0;
+    if (!ka) return 1;
+    if (!kb) return -1;
+    return kb.localeCompare(ka);
+  });
 
   const remove = (id: string) => {
     if (!window.confirm("Удалить поездку? Это действие нельзя отменить.")) return;
@@ -327,14 +336,14 @@ export default function TripHistory({ onBack, onEdit }: { onBack: () => void; on
         <p className="muted">Все сохранённые поездки. Нажмите на поездку, чтобы раскрыть полный отчёт или отредактировать её.</p>
       </div>
 
-      {trips.length === 0 ? (
+      {sortedTrips.length === 0 ? (
         <div className="card empty">
           <HistoryIcon size={30} />
           <p className="muted">Поездок пока нет.</p>
         </div>
       ) : (
         <ul className="list-cards">
-          {trips.map((trip) => {
+          {sortedTrips.map((trip) => {
             const open = openId === trip.id;
             const loco = [trip.start.locomotive, trip.start.locomotiveNumber].filter(Boolean).join(" ");
             const dirLabel = trip.direction === "return" ? "Поездка обратно" : "Поездка туда";

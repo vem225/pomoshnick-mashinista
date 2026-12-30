@@ -145,6 +145,7 @@ export type TripPassenger = {
 /** Сдача локомотива. */
 export type TripSurrender = {
   handoverAt: string; // YYYY-MM-DDTHH:mm — дата и время сдачи
+  normScenario: string; // выбранный сценарий нормы ПЗВ (сдача в депо)
   passengerOnly: boolean; // вся поездка — только следование пассажиром
   passenger: TripPassenger; // следование пассажиром
   startTime: string; // начало приёмки, HH:MM
@@ -363,6 +364,7 @@ export function driverDepotFor(role: "tchm" | "tchmp", profile: DriverProfile): 
 export function emptySurrender(): TripSurrender {
   return {
     handoverAt: "",
+    normScenario: "",
     passengerOnly: false,
     passenger: emptyPassenger(),
     startTime: "",
@@ -629,6 +631,7 @@ function normalizeSurrender(value: unknown): TripSurrender {
   const p = (s.passenger && typeof s.passenger === "object" ? s.passenger : {}) as Record<string, unknown>;
   return {
     handoverAt: text(s.handoverAt),
+    normScenario: text(s.normScenario),
     passengerOnly: s.passengerOnly === true,
     passenger: {
       trainNumber: text(p.trainNumber),

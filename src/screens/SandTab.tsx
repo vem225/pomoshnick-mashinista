@@ -173,7 +173,7 @@ export function SandTab({
         <div className="row-actions">
           {counts.map((_, g) => (
             <button key={g} type="button" className="btn secondary" onClick={() => toggleSwap(g)}>
-              Поменять местами группу секций {g + 1}
+              {isSwapped(g) ? "Обычный порядок секций" : "Обратный порядок секций"} {g + 1}
             </button>
           ))}
         </div>
